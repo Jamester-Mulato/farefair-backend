@@ -225,7 +225,10 @@ test('sync accepts a trip once and ignores the retry', async () => {
     fareMin: 40,
     fareMax: 40,
     farePaid: 50,
-    fareRows: [6],
+    fareRows: [6, 9],
+    fareBasis: 'CTFRB 24 Sep 2026',
+    instrumentId: 'cabadbaran-board-matrix-2026-09-24',
+    isComposed: true,
     recordedAt: '2026-11-02T20:30:00.000Z',
     points: [
       [9.1233, 125.5322, 0],
@@ -256,13 +259,20 @@ test('sync accepts a trip once and ignores the retry', async () => {
   assert.equal(second.body.seed.payload, null, 'an up-to-date client gets no payload');
 
   const stored = await db.query(
-    `SELECT t.id, t.fare_paid, t.client_trip_id, COUNT(p.seq)::int AS points
+    `SELECT t.id, t.fare_paid, t.exact_fare, t.fare_rows, t.fare_basis,
+            t.instrument_id, t.is_composed, t.client_trip_id,
+            COUNT(p.seq)::int AS points
        FROM trips t LEFT JOIN trip_points p ON p.trip_id = t.id
       WHERE t.client_trip_id = 'device-trip-0001'
       GROUP BY t.id`,
   );
   assert.equal(stored.rows.length, 1);
   assert.equal(Number(stored.rows[0].fare_paid), 50);
+  assert.equal(Number(stored.rows[0].exact_fare), 40, 'quoted amount, not paid');
+  assert.deepEqual(stored.rows[0].fare_rows, [6, 9]);
+  assert.equal(stored.rows[0].fare_basis, 'CTFRB 24 Sep 2026');
+  assert.equal(stored.rows[0].instrument_id, 'cabadbaran-board-matrix-2026-09-24');
+  assert.equal(stored.rows[0].is_composed, true);
   assert.equal(stored.rows[0].points, 3);
 });
 

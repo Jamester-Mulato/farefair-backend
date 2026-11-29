@@ -1135,3 +1135,13 @@ COMMENT ON TABLE ml_model_versions IS 'Immutable model versions with coefficient
 COMMENT ON TABLE ml_training_samples IS 'Feature store derived from trips, split into train/validation/test.';
 COMMENT ON TABLE ml_predictions IS 'Predictions produced by a specific model version.';
 COMMENT ON TABLE fare_quotes IS 'Persisted fare estimates from the API or app.';
+
+-- Client trip evidence (additive, safe to re-run).
+-- Keeps every printed basis row, the receipt's basis and the quoted amount
+-- separate from the amount the passenger reported paying.
+ALTER TABLE trips
+  ADD COLUMN IF NOT EXISTS quoted_fare NUMERIC(10,2),
+  ADD COLUMN IF NOT EXISTS fare_rows INTEGER[],
+  ADD COLUMN IF NOT EXISTS fare_basis TEXT,
+  ADD COLUMN IF NOT EXISTS instrument_id TEXT,
+  ADD COLUMN IF NOT EXISTS is_composed BOOLEAN NOT NULL DEFAULT FALSE;

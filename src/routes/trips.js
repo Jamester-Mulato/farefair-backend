@@ -36,6 +36,9 @@ const syncTripSchema = z.object({
   fareMax: z.number().min(0).max(100_000),
   farePaid: z.number().min(0).max(100_000).nullable().optional(),
   fareRows: z.array(z.number().int().min(1).max(500)).max(10).default([]),
+  fareBasis: z.string().max(200).default(''),
+  instrumentId: z.string().max(120).default(''),
+  isComposed: z.boolean().default(false),
   recordedAt: z.string().max(40).optional(),
   seedVersion: z.number().int().min(0).optional(),
   points: z.array(z.tuple([z.number(), z.number(), z.number().optional()])).max(600).default([]),
@@ -627,9 +630,11 @@ export function tripRoutes(db) {
                 duration_seconds, passengers, is_pakyaw, discount_code,
                 exact_fare, fare_min, fare_max, fare_source, route_row_number,
                 status, recorded_via, recorded_at, client_trip_id, device_id,
-                seed_version, fare_paid)
+                seed_version, fare_paid, quoted_fare, fare_rows, fare_basis,
+                instrument_id, is_composed)
              VALUES ($1,$2,'tricycle',$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,
-                     'client_sync',$15,'completed','live_trip_recording',$16,$17,$18,$19,$20)
+                     'client_sync',$15,'completed','live_trip_recording',$16,$17,$18,$19,$20,
+                     $21,$22,$23,$24,$25)
              ON CONFLICT (client_trip_id) WHERE client_trip_id IS NOT NULL
              DO NOTHING
              RETURNING id`,
@@ -645,7 +650,7 @@ export function tripRoutes(db) {
               trip.passengers,
               trip.isPakyaw,
               trip.discounted ? 'student' : 'none',
-              trip.farePaid ?? trip.fareMin,
+              trip.fareMin,
               trip.fareMin,
               trip.fareMax,
               trip.fareRows.length ? trip.fareRows[0] : null,
@@ -654,6 +659,11 @@ export function tripRoutes(db) {
               input.deviceId,
               trip.seedVersion ?? input.seedVersion,
               trip.farePaid ?? null,
+              trip.fareMin,
+              trip.fareRows,
+              trip.fareBasis,
+              trip.instrumentId,
+              trip.isComposed,
             ],
           );
 
