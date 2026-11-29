@@ -3,3 +3,10 @@ node_modules/
 .pglite/
 coverage/
 *.log
+
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.tmp
+docs/evidence/
