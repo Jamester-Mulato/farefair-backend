@@ -14,6 +14,10 @@
  *   FAREFAIR_LLM_PROVIDER=nvidia
  * Explicit FAREFAIR_LLM_BASE_URL / FAREFAIR_LLM_MODEL still win.
  */
+import { randomUUID } from 'node:crypto';
+
+const OPENCODE_SESSION = `farefair-${randomUUID()}`;
+
 export const PROVIDER_PRESETS = {
   nvidia: {
     baseUrl: 'https://integrate.api.nvidia.com/v1',
@@ -42,6 +46,13 @@ export const PROVIDER_PRESETS = {
   ollama: {
     baseUrl: 'http://localhost:11434/v1',
     model: 'llama3.1',
+  },
+  'opencode-go': {
+    baseUrl: 'https://opencode.ai/inference/go/v1',
+    model: 'deepseek-v4.1-flash',
+    defaultTimeoutMs: 120000,
+    reasoningEffort: 'high',
+    openCodeSession: true,
   },
 };
 
@@ -73,6 +84,10 @@ export function llmSettings(env = process.env) {
     jsonMode,
     local,
     chatTemplateKwargs: preset?.chatTemplateKwargs || null,
+    reasoningEffort:
+      String(env.FAREFAIR_LLM_REASONING_EFFORT || preset?.reasoningEffort || '')
+        .trim() || null,
+    openCodeSession: Boolean(preset?.openCodeSession || baseUrl.includes('opencode.ai')),
   };
 }
 
@@ -149,8 +164,12 @@ function post(settings, system, user, fetchImpl, jsonMode) {
   if (settings.chatTemplateKwargs) {
     body.chat_template_kwargs = settings.chatTemplateKwargs;
   }
+  if (settings.reasoningEffort) {
+    body.reasoning_effort = settings.reasoningEffort;
+  }
   const headers = { 'Content-Type': 'application/json' };
   if (settings.apiKey) headers.Authorization = `Bearer ${settings.apiKey}`;
+  if (settings.openCodeSession) headers['x-opencode-session'] = OPENCODE_SESSION;
 
   return fetchImpl(`${settings.baseUrl}/chat/completions`, {
     method: 'POST',
