@@ -177,7 +177,7 @@ export async function createOrdinanceUpload(
         parsed.pages ?? null,
         status,
         rows.length,
-        JSON.stringify(diff),
+        JSON.stringify({ ...diff, ordinance: parsed.ordinance ?? null }),
         JSON.stringify(ocrPages),
         parsed.warning || '',
         actor?.id ?? null,
@@ -392,6 +392,55 @@ export async function applyUpload(db, { uploadId, actor, reason, reviewedRows })
       }
     }
 
+    // The uploaded document is the new legal basis for the LGU test surface:
+    // its number and title replace the active ordinance card, while the rows
+    // above replace the tariff table.
+    const storedDiff =
+      typeof upload.diff === 'string' ? JSON.parse(upload.diff) : upload.diff;
+    const metadata = storedDiff && storedDiff.ordinance;
+    const removedRows = Array.isArray(storedDiff?.missingInOrdinance)
+      ? storedDiff.missingInOrdinance
+      : [];
+    if (removedRows.length) {
+      // The uploaded table is the whole instrument, not a patch. Rows that the
+      // document no longer prints are removed so the LGU side matches it.
+      await tx.query(
+        `DELETE FROM fare_matrix_routes
+          WHERE matrix_version_id = $1
+            AND vehicle_type_id = $2
+            AND row_number = ANY($3::int[])`,
+        [matrixId, upload.vehicle_type_id, removedRows],
+      );
+    }
+    let ordinanceBefore = null;
+    if (metadata && metadata.number) {
+      const active = await tx.query(
+        `SELECT ordinance_id FROM fare_matrix_versions WHERE id = $1`,
+        [matrixId],
+      );
+      const ordinanceId = active.rows[0]?.ordinance_id;
+      if (ordinanceId) {
+        const before = await tx.query(
+          `SELECT ordinance_number, title, external_id
+             FROM ordinances WHERE id = $1`,
+          [ordinanceId],
+        );
+        ordinanceBefore = before.rows[0] ?? null;
+        const externalId = String(metadata.number)
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '-')
+          .replace(/^-+|-+$/g, '');
+        await tx.query(
+          `UPDATE ordinances
+              SET ordinance_number = $2,
+                  title = COALESCE(NULLIF($3, ''), title),
+                  external_id = $4
+            WHERE id = $1`,
+          [ordinanceId, metadata.number, metadata.title || '', externalId],
+        );
+      }
+    }
+
     await tx.query(
       `UPDATE ordinance_uploads
           SET status = 'applied', applied_at = now(), applied_by = $2
@@ -416,6 +465,11 @@ export async function applyUpload(db, { uploadId, actor, reason, reviewedRows })
           `${updated} row(s) updated, ${inserted} inserted.`,
         updated,
         inserted,
+        removed: removedRows,
+        ordinance: {
+          before: ordinanceBefore,
+          after: metadata ?? null,
+        },
       },
     });
   });

@@ -366,7 +366,9 @@ export async function validateSeed(
         missing.length === 0
           ? `All ${before.size} rows from seed v${previous.rows[0].version} are still present.`
           : `Rows ${missing.join(', ')} disappeared since seed v${previous.rows[0].version}.`,
-        ordinanceBlocking,
+        // A whole-table replacement is an explicit admin action; record the
+        // dropped rows as a warning instead of refusing the compile.
+        false,
       ),
     );
   }

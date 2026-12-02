@@ -203,6 +203,28 @@ def candidate_rows(pages):
     return rows
 
 
+def ordinance_metadata(text):
+    """Reads the ordinance number and title from the first page text."""
+    normalized = re.sub(r"\s+", " ", text or "")
+    number_match = re.search(
+        r"CITY\s+ORDINANCE\s+NO\.?\s*([0-9][0-9-]*)",
+        normalized,
+        re.I,
+    )
+    number = (
+        f"City Ordinance No. {number_match.group(1)}"
+        if number_match
+        else ""
+    )
+    title_match = re.search(
+        r"(AN\s+ORDINANCE\s+.*?)(?:Whereas|BE IT ORDAINED)",
+        normalized,
+        re.I,
+    )
+    title = title_match.group(1).strip() if title_match else ""
+    return {"number": number, "title": re.sub(r"\s+", " ", title).strip()}
+
+
 def _pdf_amounts(cell):
     """Reads one table cell that may hold one or several printed amounts.
 
@@ -351,15 +373,16 @@ def pdf_rows(path):
                 parsed = _pdf_table_row(raw, page.number + 1, counter)
                 table_rows.extend(parsed)
                 counter += len(parsed)
+    text = "\n".join(page.get_text() for page in document)
     if table_rows:
         return {
             "kind": "pdf_text",
             "pages": pages,
             "rows": table_rows,
+            "ordinance": ordinance_metadata(text),
             "warning": "",
         }
 
-    text = "\n".join(page.get_text() for page in document)
     chars = len(text.strip())
     if chars < 40:
         if find_tesseract():
@@ -403,7 +426,13 @@ def pdf_rows(path):
             }
         )
     warning = "" if rows else "Text was found but no fare rows could be parsed from its layout."
-    return {"kind": "pdf_text", "pages": pages, "rows": rows, "warning": warning}
+    return {
+        "kind": "pdf_text",
+        "pages": pages,
+        "rows": rows,
+        "ordinance": ordinance_metadata(text),
+        "warning": warning,
+    }
 
 
 def main():
