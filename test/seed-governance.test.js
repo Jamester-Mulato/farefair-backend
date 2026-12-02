@@ -354,6 +354,31 @@ test('an uploaded ordinance is parsed, diffed and applied in one action', async 
   assert.match(audit.rows[0].reason, /uploaded ordinance/);
 });
 
+test('health reports the published seed version for instant app updates', async () => {
+  const compiled = await api('/v1/admin/cities/cabadbaran/seeds/compile', {
+    method: 'POST',
+    body: {
+      vehicleId: 'tricycle',
+      reason: 'Health seed version test',
+    },
+  });
+  assert.equal(compiled.status, 201, compiled.text);
+  const published = await api(
+    `/v1/admin/seeds/${compiled.body.artifact.id}/publish`,
+    {
+      method: 'POST',
+      body: { reason: 'Health seed version test' },
+    },
+  );
+  assert.equal(published.status, 200, published.text);
+
+  const health = await api(
+    '/health?cityId=cabadbaran&vehicleId=tricycle',
+  );
+  assert.equal(health.status, 200, health.text);
+  assert.equal(health.body.seedVersion, compiled.body.artifact.version);
+});
+
 test('an upload can be queued for background AI reading', async () => {
   const { readFile } = await import('node:fs/promises');
   const docx = await readFile(

@@ -17,6 +17,10 @@ import { adminRoutes } from './routes/admin.js';
 
 const SERVICE_NAME = 'farefair-api';
 const SERVICE_VERSION = '1.0.0';
+// The mobile app pings /health twice a second. Cache the published seed
+// version for one second so a seed change is visible almost immediately
+// without turning that ping into a database query every 500 ms.
+const seedVersionCache = new Map();
 const here = path.dirname(fileURLToPath(import.meta.url));
 // The console and the Flutter asset datasets live outside `backend/`, so a
 // hosted image can point at wherever it copied them instead of relying on the
@@ -78,12 +82,36 @@ export async function createApp(db, { openapiPath } = {}) {
     asyncHandler(async (req, res) => {
       try {
         await db.query('SELECT 1');
+        const cityId = String(req.query.cityId || '').trim();
+        const vehicleId = String(req.query.vehicleId || '').trim();
+        let seedVersion = null;
+        if (cityId && vehicleId) {
+          const key = `${cityId}|${vehicleId}`;
+          const cached = seedVersionCache.get(key);
+          if (cached && Date.now() - cached.at < 1000) {
+            seedVersion = cached.version;
+          } else {
+            const seed = await db.query(
+              `SELECT version FROM seed_artifacts
+                WHERE city_id = $1 AND vehicle_type_id = $2
+                  AND status = 'published'
+                ORDER BY version DESC LIMIT 1`,
+              [cityId, vehicleId],
+            );
+            seedVersion = Number(seed.rows[0]?.version ?? 0);
+            seedVersionCache.set(key, {
+              version: seedVersion,
+              at: Date.now(),
+            });
+          }
+        }
         res.json({
           status: 'ok',
           service: SERVICE_NAME,
           version: SERVICE_VERSION,
           database: db.driver,
           at: new Date().toISOString(),
+          ...(seedVersion === null ? {} : { seedVersion }),
         });
       } catch (error) {
         res.status(503).json({
