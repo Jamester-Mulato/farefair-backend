@@ -327,20 +327,21 @@ async function processExtractorResult(parsed) {
     }
   }
 
-  const needsModel =
-    parsed.kind === 'pdf_ocr' ||
-    !Array.isArray(parsed.rows) ||
-    parsed.rows.length === 0;
-  if (needsModel) {
-    let modelError = null;
-    const modelResult = await extractRowsWithModel(parsed).catch((error) => {
-      modelError = error;
-      return null;
-    });
-    if (modelResult) return modelResult;
-    if (modelError) {
-      parsed.warning = `${parsed.warning ? `${parsed.warning} ` : ''}Model extraction failed: ${modelError.message}`;
-    }
+  // The model is the primary reader for every document. The deterministic
+  // table parser is only the fallback when the provider is unavailable or
+  // returns no rows.
+  let modelError = null;
+  const modelResult = await extractRowsWithModel(parsed).catch((error) => {
+    modelError = error;
+    return null;
+  });
+  if (modelResult) return modelResult;
+  if (modelError) {
+    const parsedRows =
+      Array.isArray(parsed.rows) && parsed.rows.length
+        ? 'Model extraction failed; using the parsed table. '
+        : '';
+    parsed.warning = `${parsed.warning ? `${parsed.warning} ` : ''}${parsedRows}Model extraction failed: ${modelError.message}`;
   }
   return parsed;
 }
