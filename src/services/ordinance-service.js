@@ -7,7 +7,7 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, writeFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -274,6 +274,126 @@ function normalizeModelRows(value) {
   return rows;
 }
 
+const VISION_SYSTEM = [
+  'You are an AI document reader for FareFair, a Philippine fare-transparency system.',
+  'Look at the page image(s) and identify the document before extracting anything.',
+  '',
+  'Return one JSON object:',
+  '{"documentType":"fare_matrix|ordinance_text|other","sourceType":"typed|scanned","ordinanceNumber":"...","title":"...","rows":[{"from":"...","to":"...","regular":0,"discounted":null}],"note":"..."}',
+  '',
+  'Rules:',
+  '- documentType is fare_matrix only when the page prints a fare table. Ordinance prose with no table is ordinance_text. Anything else is other.',
+  '- sourceType is scanned when the page is a scan or photo; typed when it is a text rendering.',
+  '- Use the current/emergency fare column, not the old fare column.',
+  '- Expand POB/POBLACION -> Poblacion, CCLTT/TERMINAL -> Land Transport Terminal, CALAMBA -> Calamba.',
+  '- The unnumbered "TRICYCLE PLYING W/IN POBLACION" row is Poblacion -> Poblacion; "FROM CABADBARAN CITY LAND TRANSPORT" is Land Transport Terminal -> Poblacion. Use their emergency fares.',
+  '- Keep destination labels readable (title case, spaces around slashes).',
+  '- Never invent a row, place or amount. If there is no fare table, rows is empty and note explains what the page is.',
+  '- Reply with JSON only.',
+].join('\n');
+
+const VISION_BATCH_PAGES = 1;
+
+/**
+ * Vision-first reader for scanned ordinances. The page images are sent to the
+ * multimodal model; it identifies whether the document is a fare matrix at all
+ * and transcribes the rows. No local OCR gate decides what the model may see.
+ */
+async function extractRowsWithVision(pages) {
+  const usable = (pages || []).filter(
+    (page) => page && (page.ocr_path || page.image),
+  );
+  if (!usable.length) return null;
+
+  const settings = llmSettings();
+  if (!settings.enabled) {
+    throw new Error(
+      `model extraction is not configured: ${disabledReason(settings)}`,
+    );
+  }
+
+  const collected = [];
+  let documentType = '';
+  let sourceType = 'scanned';
+  let ordinanceNumber = '';
+  let title = '';
+  let note = '';
+
+  let lastError = null;
+  for (let offset = 0; offset < usable.length; offset += VISION_BATCH_PAGES) {
+    try {
+      const batch = usable.slice(offset, offset + VISION_BATCH_PAGES);
+      const images = [];
+      for (const page of batch) {
+        if (page.ocr_path) {
+          const data = await readFile(page.ocr_path);
+          images.push(`data:image/png;base64,${data.toString('base64')}`);
+        } else if (page.image) {
+          images.push(`data:image/jpeg;base64,${page.image}`);
+        }
+      }
+      if (!images.length) continue;
+
+      const result = await completeJson({
+        // The vision gateway accepted the image payload without JSON mode or
+        // a reasoning hint; both caused the request to be rejected.
+        settings: { ...settings, reasoningEffort: null, jsonMode: false },
+        system: VISION_SYSTEM,
+        user: `Pages ${offset + 1}-${offset + batch.length} of ${usable.length}. Identify this document and read its printed fare table, if any.`,
+        images,
+      });
+      const value = result.value || {};
+      if (value.documentType) documentType = String(value.documentType);
+      if (value.sourceType) sourceType = String(value.sourceType);
+      if (value.ordinanceNumber) ordinanceNumber = String(value.ordinanceNumber);
+      if (value.title) title = String(value.title);
+      if (value.note) note = String(value.note);
+      collected.push(...normalizeModelRows(value.rows));
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  if (!collected.length && lastError) throw lastError;
+
+  const seen = new Set();
+  const rows = [];
+  for (const row of collected) {
+    const key = `${row.from}|${row.to}|${row.regular}|${row.discounted}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    rows.push(row);
+  }
+  rows.forEach((row, index) => {
+    row.row = index + 1;
+  });
+
+  if (!rows.length) {
+    return {
+      kind: 'not_matrix',
+      pages: usable.length,
+      rows: [],
+      ocr_pages: pages,
+      documentType: documentType || 'other',
+      sourceType,
+      ordinance: { number: ordinanceNumber, title },
+      warning:
+        note ||
+        'The model did not find a printed fare table in this document.',
+    };
+  }
+
+  return {
+    kind: 'vision',
+    pages: usable.length,
+    rows,
+    ocr_pages: pages,
+    documentType: rows.length ? 'fare_matrix' : documentType || 'other',
+    sourceType,
+    ordinance: { number: ordinanceNumber, title },
+    warning: `The page image(s) were read by ${settings.model}; review every row and amount before applying.`,
+  };
+}
+
 /**
  * The deterministic table parsers are exact when the document prints a
  * machine-readable table. Scans and hand-typed matrices often do not, so the
@@ -296,11 +416,14 @@ async function extractRowsWithModel(parsed) {
   }
 
   const system = [
-    'You are a meticulous fare-table transcriber for Philippine city ordinances.',
-    'You receive the text of a scanned or typed ordinance. Return one JSON object:',
-    '{"ordinanceNumber":"...","title":"...","rows":[{"row":1,"from":"...","to":"...","regular":9.00,"discounted":7.20,"remark":""}]}',
+    'You are an AI document reader for FareFair, a Philippine fare-transparency system.',
+    'You receive the text of a typed or scanned ordinance. Identify the document before extracting anything.',
+    'Return one JSON object:',
+    '{"documentType":"fare_matrix|ordinance_text|other","sourceType":"typed|scanned","ordinanceNumber":"...","title":"...","rows":[{"row":1,"from":"...","to":"...","regular":9.00,"discounted":7.20,"remark":""}],"note":"..."}',
     '',
     'Hard rules:',
+    '- documentType is fare_matrix only when the document prints a fare table. Ordinance prose with no table is ordinance_text. Anything else is other.',
+    '- sourceType is scanned when the text came from OCR; typed when it came from a text document.',
     '- Use only rows printed in the document. Never invent a row, place, or amount.',
     '- If the table prints OLD FARE and EMERGENCY / PROVISIONAL FARE columns, use the EMERGENCY / PROVISIONAL FARE column, not OLD FARE.',
     '- Expand the printed hub abbreviations: POB/POBLACION -> Poblacion; CCLTT/TERMINAL -> Land Transport Terminal; CALAMBA -> Calamba.',
@@ -308,10 +431,12 @@ async function extractRowsWithModel(parsed) {
     '- Keep destination labels readable: title case and spaces around slashes.',
     '- regular and discounted are numbers in pesos; discounted is null when not printed.',
     '- Row numbers are sequential from 1.',
-    '- If the document has no fare table, return empty strings and an empty rows array.',
+    '- If the document has no fare table, rows is empty and note explains what the document is.',
     '- Reply with JSON only.',
   ].join('\n');
+  const sourceHint = parsed.kind === 'pdf_ocr' ? 'scanned (OCR text)' : 'typed';
   const user = [
+    `The text appears to come from a ${sourceHint} document.`,
     'Document text:',
     text.slice(0, 60_000),
     '',
@@ -324,7 +449,6 @@ async function extractRowsWithModel(parsed) {
     user,
   });
   const rows = normalizeModelRows(result.value.rows);
-  if (!rows.length) return null;
 
   const modelNumber = String(result.value.ordinanceNumber ?? '').trim();
   const parsedNumber = String(parsed.ordinance?.number ?? '').trim();
@@ -337,18 +461,43 @@ async function extractRowsWithModel(parsed) {
   const number = /[A-Za-z]/.test(modelNumber)
     ? modelNumber
     : parsedNumber || textNumber || modelNumber;
+  const documentType = String(
+    result.value.documentType || (rows.length ? 'fare_matrix' : 'other'),
+  ).trim();
+  const sourceType = String(
+    result.value.sourceType ||
+      (parsed.kind === 'pdf_ocr' ? 'scanned' : 'typed'),
+  ).trim();
+  const note = String(result.value.note ?? '').trim();
+  const ordinance = {
+    number,
+    title: String(
+      result.value.title ?? parsed.ordinance?.title ?? '',
+    ).trim(),
+  };
+
+  if (!rows.length) {
+    return {
+      kind: 'not_matrix',
+      pages: parsed.pages ?? null,
+      rows: [],
+      documentType,
+      sourceType,
+      ordinance,
+      warning:
+        note ||
+        'The model did not find a printed fare table in this document.',
+    };
+  }
 
   return {
     kind: 'llm',
     pages: parsed.pages ?? null,
     rows,
     ocr_pages: Array.isArray(parsed.ocr_pages) ? parsed.ocr_pages : [],
-    ordinance: {
-      number,
-      title: String(
-        result.value.title ?? parsed.ordinance?.title ?? '',
-      ).trim(),
-    },
+    documentType,
+    sourceType,
+    ordinance,
     model: result.model,
     latencyMs: result.latencyMs,
     warning: `The printed table was read by ${result.model}; review every row and amount before applying.`,
@@ -356,6 +505,23 @@ async function extractRowsWithModel(parsed) {
 }
 
 async function processExtractorResult(parsed) {
+  // Vision is the primary reader whenever the extractor produced page images.
+  // That includes scanned PDFs that a local Tesseract already turned into
+  // `pdf_ocr`; the model should see the page itself, not only the OCR text.
+  const pageImages = Array.isArray(parsed.ocr_pages)
+    ? parsed.ocr_pages.filter((page) => page && (page.ocr_path || page.image))
+    : [];
+  if (pageImages.length) {
+    try {
+      const vision = await extractRowsWithVision(pageImages);
+      if (vision) return vision;
+    } catch (visionError) {
+      console.warn(
+        `[ordinance] AI page reader failed: ${visionError?.message ?? visionError}`,
+      );
+    }
+  }
+
   if (parsed.kind === 'scan_images') {
     try {
       const pages = Array.isArray(parsed.ocr_pages) ? parsed.ocr_pages : [];
@@ -512,13 +678,35 @@ export async function diffAgainstMatrix(db, { cityId, vehicleId, rows }) {
   };
 }
 
-export async function createOrdinanceUpload(
-  db,
-  { cityId, vehicleId, filename, buffer, actor },
-) {
-  if (!buffer || !buffer.length) {
-    throw new ApiError(400, 'EMPTY_FILE', 'The uploaded file is empty.');
+function emptyDiff() {
+  return {
+    matched: 0,
+    changed: [],
+    missingInMatrix: [],
+    missingInOrdinance: [],
+    differs: false,
+  };
+}
+
+function uploadStatusFor(parsed, rows) {
+  if (
+    parsed.kind === 'pdf_ocr' ||
+    parsed.kind === 'llm' ||
+    parsed.kind === 'vision'
+  ) {
+    return 'ocr';
   }
+  if (parsed.kind === 'not_matrix') return 'not_matrix';
+  if (parsed.kind === 'scan') return 'scan';
+  if (parsed.kind === 'error' || rows.length === 0) return 'error';
+  return 'parsed';
+}
+
+/**
+ * Extract one document without touching the database. This is the slow part:
+ * a scanned page may go through vision, OCR and the text model.
+ */
+async function readOrdinance(buffer, filename) {
   const extension = path.extname(filename || '').toLowerCase();
   if (extension !== '.docx' && extension !== '.pdf') {
     throw new ApiError(
@@ -535,73 +723,183 @@ export async function createOrdinanceUpload(
     await writeFile(filePath, buffer);
     parsed = await extract(filePath);
   } catch (error) {
-    parsed = { kind: 'error', rows: [], warning: String(error?.message ?? error) };
+    parsed = {
+      kind: 'error',
+      rows: [],
+      warning: String(error?.message ?? error),
+    };
   } finally {
     await rm(folder, { recursive: true, force: true }).catch(() => {});
   }
 
   const rows = Array.isArray(parsed.rows) ? parsed.rows : [];
-  const status =
-    parsed.kind === 'pdf_ocr' || parsed.kind === 'llm'
-      ? 'ocr'
-      : parsed.kind === 'scan'
-        ? 'scan'
-        : parsed.kind === 'error' || rows.length === 0
-          ? 'error'
-          : 'parsed';
+  return {
+    parsed,
+    rows,
+    status: uploadStatusFor(parsed, rows),
+    hash: createHash('sha256').update(buffer).digest('hex'),
+    ocrPages: Array.isArray(parsed.ocr_pages) ? parsed.ocr_pages : [],
+  };
+}
 
-  const diff = rows.length
-    ? await diffAgainstMatrix(db, { cityId, vehicleId, rows })
-    : { matched: 0, changed: [], missingInMatrix: [], missingInOrdinance: [], differs: false };
+async function insertUploadRow(
+  tx,
+  {
+    cityId,
+    vehicleId,
+    filename,
+    kind,
+    hash,
+    bytes,
+    pages,
+    status,
+    rows,
+    diff,
+    ocrPages,
+    warning,
+    actor,
+  },
+) {
+  const inserted = await tx.query(
+    `INSERT INTO ordinance_uploads
+       (city_id, vehicle_type_id, filename, kind, sha256, bytes, pages,
+        status, row_count, diff, ocr_text, warning, uploaded_by)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11::jsonb,$12,$13)
+     RETURNING id, city_id, vehicle_type_id, filename, kind, sha256, bytes,
+               pages, status, row_count, diff, warning, uploaded_at`,
+    [
+      cityId,
+      vehicleId,
+      filename || '',
+      kind || '',
+      hash,
+      bytes,
+      pages ?? null,
+      status,
+      rows.length,
+      JSON.stringify(diff || {}),
+      JSON.stringify(ocrPages || []),
+      warning || '',
+      actor?.id ?? null,
+    ],
+  );
+  const upload = inserted.rows[0];
 
-  const hash = createHash('sha256').update(buffer).digest('hex');
-  const ocrPages = Array.isArray(parsed.ocr_pages) ? parsed.ocr_pages : [];
-
-  return db.transaction(async (tx) => {
-    const inserted = await tx.query(
-      `INSERT INTO ordinance_uploads
-         (city_id, vehicle_type_id, filename, kind, sha256, bytes, pages,
-          status, row_count, diff, ocr_text, warning, uploaded_by)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11::jsonb,$12,$13)
-       RETURNING id, city_id, vehicle_type_id, filename, kind, sha256, bytes,
-                 pages, status, row_count, diff, warning, uploaded_at`,
+  for (const row of rows) {
+    await tx.query(
+      `INSERT INTO ordinance_rows
+         (upload_id, row_number, from_label, to_label, regular, discounted, remark, page, confidence)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
       [
-        cityId,
-        vehicleId,
-        filename || '',
-        parsed.kind || '',
-        hash,
-        buffer.length,
-        parsed.pages ?? null,
-        status,
-        rows.length,
-        JSON.stringify({ ...diff, ordinance: parsed.ordinance ?? null }),
-        JSON.stringify(ocrPages),
-        parsed.warning || '',
-        actor?.id ?? null,
+        upload.id,
+        row.row,
+        row.from ?? '',
+        row.to ?? '',
+        money(row.regular) ?? 0,
+        money(row.discounted),
+        row.remark ?? '',
+        row.page ?? null,
+        row.confidence ?? null,
       ],
     );
-    const upload = inserted.rows[0];
+  }
 
-    for (const row of rows) {
-      await tx.query(
-        `INSERT INTO ordinance_rows
-           (upload_id, row_number, from_label, to_label, regular, discounted, remark, page, confidence)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-        [
-          upload.id,
-          row.row,
-          row.from ?? '',
-          row.to ?? '',
-          money(row.regular) ?? 0,
-          money(row.discounted),
-          row.remark ?? '',
-          row.page ?? null,
-          row.confidence ?? null,
-        ],
-      );
-    }
+  return upload;
+}
 
+export async function createOrdinanceUpload(
+  db,
+  { cityId, vehicleId, filename, buffer, actor, background = false },
+) {
+  if (!buffer || !buffer.length) {
+    throw new ApiError(400, 'EMPTY_FILE', 'The uploaded file is empty.');
+  }
+  const extension = path.extname(filename || '').toLowerCase();
+  if (extension !== '.docx' && extension !== '.pdf') {
+    throw new ApiError(
+      415,
+      'UNSUPPORTED_FILE',
+      'Upload the ordinance as .docx or .pdf.',
+    );
+  }
+
+  if (background) {
+    const hash = createHash('sha256').update(buffer).digest('hex');
+    const upload = await db.transaction(async (tx) => {
+      const upload = await insertUploadRow(tx, {
+        cityId,
+        vehicleId,
+        filename,
+        kind: 'pending',
+        hash,
+        bytes: buffer.length,
+        pages: null,
+        status: 'processing',
+        rows: [],
+        diff: {},
+        ocrPages: [],
+        warning:
+          'The AI is reading this document. This page updates automatically when it finishes.',
+        actor,
+      });
+      await recordAudit(tx, {
+        actorId: actor?.id,
+        actorName: actor?.displayName,
+        role: actor?.role,
+        action: 'ordinance.upload',
+        entityType: 'ordinance_upload',
+        entityId: upload.id,
+        cityId,
+        detail: { summary: `Queued ${filename} for AI reading.` },
+        after: { status: 'processing', sha256: hash },
+      });
+      return upload;
+    });
+
+    setImmediate(() => {
+      processOrdinanceUpload(db, {
+        uploadId: upload.id,
+        cityId,
+        vehicleId,
+        filename,
+        buffer,
+        actor,
+      }).catch((error) => {
+        console.error(
+          `[ordinance] background reader failed: ${error?.stack ?? error}`,
+        );
+      });
+    });
+
+    return { upload, rows: [], diff: emptyDiff(), ocrPages: [] };
+  }
+
+  const read = await readOrdinance(buffer, filename);
+  const diff = read.rows.length
+    ? await diffAgainstMatrix(db, { cityId, vehicleId, rows: read.rows })
+    : emptyDiff();
+
+  const upload = await db.transaction(async (tx) => {
+    const upload = await insertUploadRow(tx, {
+      cityId,
+      vehicleId,
+      filename,
+      kind: read.parsed.kind,
+      hash: read.hash,
+      bytes: buffer.length,
+      pages: read.parsed.pages ?? null,
+      status: read.status,
+      rows: read.rows,
+      diff: {
+        ...diff,
+        ordinance: read.parsed.ordinance ?? null,
+        documentType: read.parsed.documentType ?? null,
+        sourceType: read.parsed.sourceType ?? null,
+      },
+      ocrPages: read.ocrPages,
+      warning: read.parsed.warning || '',
+      actor,
+    });
     await recordAudit(tx, {
       actorId: actor?.id,
       actorName: actor?.displayName,
@@ -612,20 +910,148 @@ export async function createOrdinanceUpload(
       cityId,
       detail: {
         summary:
-          `Uploaded ${filename} (${parsed.kind}, ${rows.length} rows); ` +
+          `Uploaded ${filename} (${read.parsed.kind}, ${read.rows.length} rows); ` +
           `${diff.changed.length} row(s) differ from the active matrix.`,
       },
       after: {
-        status,
-        rows: rows.length,
+        status: read.status,
+        rows: read.rows.length,
         changed: diff.changed.length,
         missingInMatrix: diff.missingInMatrix.length,
-        sha256: hash,
+        sha256: read.hash,
       },
     });
-
-    return { upload, rows, diff, ocrPages };
+    return upload;
   });
+
+  return { upload, rows: read.rows, diff, ocrPages: read.ocrPages };
+}
+
+/**
+ * Finish a queued upload. The HTTP request returns as soon as the row is
+ * inserted; this function runs without a client connection, so an 8-page
+ * scan can take as long as the vision reader needs.
+ */
+export async function processOrdinanceUpload(
+  db,
+  { uploadId, cityId, vehicleId, filename, buffer, actor },
+) {
+  try {
+    const read = await readOrdinance(buffer, filename);
+    const diff = read.rows.length
+      ? await diffAgainstMatrix(db, { cityId, vehicleId, rows: read.rows })
+      : emptyDiff();
+
+    await db.transaction(async (tx) => {
+      await tx.query(
+        `UPDATE ordinance_uploads
+            SET kind = $2,
+                sha256 = $3,
+                bytes = $4,
+                pages = $5,
+                status = $6,
+                row_count = $7,
+                diff = $8::jsonb,
+                ocr_text = $9::jsonb,
+                warning = $10
+          WHERE id = $1`,
+        [
+          uploadId,
+          read.parsed.kind || '',
+          read.hash,
+          buffer.length,
+          read.parsed.pages ?? null,
+          read.status,
+          read.rows.length,
+          JSON.stringify({
+            ...diff,
+            ordinance: read.parsed.ordinance ?? null,
+            documentType: read.parsed.documentType ?? null,
+            sourceType: read.parsed.sourceType ?? null,
+          }),
+          JSON.stringify(read.ocrPages),
+          read.parsed.warning || '',
+        ],
+      );
+      await tx.query(`DELETE FROM ordinance_rows WHERE upload_id = $1`, [
+        uploadId,
+      ]);
+      for (const row of read.rows) {
+        await tx.query(
+          `INSERT INTO ordinance_rows
+             (upload_id, row_number, from_label, to_label, regular, discounted, remark, page, confidence)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+          [
+            uploadId,
+            row.row,
+            row.from ?? '',
+            row.to ?? '',
+            money(row.regular) ?? 0,
+            money(row.discounted),
+            row.remark ?? '',
+            row.page ?? null,
+            row.confidence ?? null,
+          ],
+        );
+      }
+      await recordAudit(tx, {
+        actorId: actor?.id,
+        actorName: actor?.displayName,
+        role: actor?.role,
+        action: 'ordinance.read',
+        entityType: 'ordinance_upload',
+        entityId: uploadId,
+        cityId,
+        detail: {
+          summary:
+            `AI read ${filename} (${read.parsed.kind}, ${read.rows.length} rows); ` +
+            `${diff.changed.length} row(s) differ from the active matrix.`,
+        },
+        after: {
+          status: read.status,
+          rows: read.rows.length,
+          changed: diff.changed.length,
+          missingInMatrix: diff.missingInMatrix.length,
+          sha256: read.hash,
+        },
+      });
+    });
+  } catch (error) {
+    await markUploadFailed(db, uploadId, error);
+  }
+}
+
+async function markUploadFailed(db, uploadId, error) {
+  const warning = `The AI could not finish reading this file: ${error?.message ?? error}`;
+  console.error(`[ordinance] upload ${uploadId} failed: ${error?.stack ?? error}`);
+  try {
+    await db.query(
+      `UPDATE ordinance_uploads SET status = 'error', warning = $2 WHERE id = $1`,
+      [uploadId, warning],
+    );
+  } catch (updateError) {
+    console.error(
+      `[ordinance] could not mark upload ${uploadId} as failed: ${updateError?.message ?? updateError}`,
+    );
+  }
+}
+
+/**
+ * A deploy or crash can leave a queued upload stuck in `processing`. Mark it
+ * as an error on boot so the review page never waits forever.
+ */
+export async function recoverStaleOrdinanceUploads(db) {
+  const result = await db.query(
+    `UPDATE ordinance_uploads
+        SET status = 'error',
+            warning = 'The server restarted before the AI finished reading this file. Upload it again.'
+      WHERE status = 'processing'`,
+  );
+  if (result.rowCount) {
+    console.warn(
+      `[ordinance] marked ${result.rowCount} interrupted upload(s) as error.`,
+    );
+  }
 }
 
 export async function loadUpload(db, uploadId) {
@@ -663,6 +1089,20 @@ export async function listUploads(db, { cityId, vehicleId }) {
 
 export async function applyUpload(db, { uploadId, actor, reason, reviewedRows }) {
   const { upload, rows: storedRows } = await loadUpload(db, uploadId);
+  if (upload.status === 'processing') {
+    throw new ApiError(
+      409,
+      'UPLOAD_STILL_PROCESSING',
+      'The AI is still reading this file. Wait for the rows to appear.',
+    );
+  }
+  if (upload.status === 'not_matrix') {
+    throw new ApiError(
+      409,
+      'UPLOAD_NOT_A_MATRIX',
+      'This file is not a fare matrix, so it has no rows to apply.',
+    );
+  }
   if (upload.status === 'scan') {
     throw new ApiError(
       409,

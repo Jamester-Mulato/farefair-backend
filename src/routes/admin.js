@@ -632,14 +632,16 @@ export function adminRoutes(db) {
       if (!canEditFares(req.admin, cityId)) {
         throw new ApiError(403, 'FORBIDDEN', 'Your account cannot edit fares for this city.');
       }
+      const background = String(req.query.async || '') === '1';
       const result = await createOrdinanceUpload(db, {
         cityId,
         vehicleId,
         filename,
         buffer: Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0),
         actor: req.admin,
+        background,
       });
-      res.status(201).json({
+      res.status(background ? 202 : 201).json({
         upload: result.upload,
         diff: result.diff,
         rows: result.rows.slice(0, 200),
@@ -708,13 +710,28 @@ export function adminRoutes(db) {
 
 function noticeFor(upload) {
   if (!upload) return null;
+  if (upload.status === 'processing') {
+    return {
+      kind: 'ocr',
+      text:
+        `${upload.filename} is being read by the AI. ` +
+        'This page updates automatically when the rows are ready.',
+    };
+  }
   if (upload.status === 'ocr') {
     return {
       kind: 'ocr',
       text:
-        `${upload.filename} is a scan. OCR read ${upload.pages ?? 0} page(s), ` +
-        'but a scanned matrix is not applied automatically — review the pages ' +
-        'and confirm the amounts.',
+        `${upload.filename} is ready for review. ` +
+        'Confirm every row and amount before applying it.',
+    };
+  }
+  if (upload.status === 'not_matrix') {
+    return {
+      kind: 'warn',
+      text:
+        upload.warning ||
+        'The model did not find a printed fare table in this file.',
     };
   }
   if (upload.status === 'scan') {

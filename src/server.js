@@ -13,7 +13,10 @@ import {
 } from './db.js';
 import { seed } from './seed.js';
 import { createApp } from './app.js';
-import { warmOrdinanceExtractor } from './services/ordinance-service.js';
+import {
+  recoverStaleOrdinanceUploads,
+  warmOrdinanceExtractor,
+} from './services/ordinance-service.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const defaultAssets = path.resolve(here, '..', '..', 'assets', 'data');
@@ -92,6 +95,7 @@ if (process.env.AUTO_MIGRATE !== 'false') {
   await runMigrations(db, {
     log: (message) => console.log(`[farefair-api] ${message}`),
   });
+  await recoverStaleOrdinanceUploads(db);
 }
 
 if (process.env.AUTO_SEED !== 'false') {

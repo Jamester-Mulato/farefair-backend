@@ -107,7 +107,13 @@ export function disabledReason(settings) {
  * Ask the model for one JSON object. Returns `{ value, model, latencyMs }`.
  * Throws on network, timeout or malformed JSON; callers fall back to rules.
  */
-export async function completeJson({ settings, system, user, fetchImpl } = {}) {
+export async function completeJson({
+  settings,
+  system,
+  user,
+  images,
+  fetchImpl,
+} = {}) {
   const settingsValue = settings || llmSettings();
   if (!settingsValue.enabled) {
     throw new Error(disabledReason(settingsValue) || 'provider is not configured');
@@ -119,10 +125,17 @@ export async function completeJson({ settings, system, user, fetchImpl } = {}) {
   }
 
   const startedAt = Date.now();
-  let response = await post(settingsValue, system, user, doFetch, true);
+  let response = await post(settingsValue, system, user, images, doFetch, true);
   if (!response.ok && response.status === 400) {
     // Not every compatible provider accepts response_format.
-    response = await post(settingsValue, system, user, doFetch, false);
+    response = await post(
+      settingsValue,
+      system,
+      user,
+      images,
+      doFetch,
+      false,
+    );
   }
 
   if (!response.ok) {
@@ -147,15 +160,25 @@ export async function completeJson({ settings, system, user, fetchImpl } = {}) {
   };
 }
 
-function post(settings, system, user, fetchImpl, jsonMode) {
+function post(settings, system, user, images, fetchImpl, jsonMode) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), settings.timeoutMs);
+  const userContent =
+    Array.isArray(images) && images.length
+      ? [
+          { type: 'text', text: user },
+          ...images.map((url) => ({
+            type: 'image_url',
+            image_url: { url },
+          })),
+        ]
+      : user;
   const body = {
     model: settings.model,
     temperature: 0.1,
     messages: [
       { role: 'system', content: system },
-      { role: 'user', content: user },
+      { role: 'user', content: userContent },
     ],
   };
   if (jsonMode && settings.jsonMode) {

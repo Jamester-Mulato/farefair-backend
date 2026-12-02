@@ -24,6 +24,7 @@
     events: [],
     reason: '',
     busy: false,
+    polling: null,
     message: null,
     loaded: false,
   };
@@ -50,6 +51,63 @@
 
   function describe(error) {
     return error && error.message ? error.message : String(error);
+  }
+
+  function sleep(ms) {
+    return new Promise(function (resolve) { setTimeout(resolve, ms); });
+  }
+
+  function startPoll(uploadId) {
+    if (!uploadId || ui.polling === uploadId) return;
+    ui.polling = uploadId;
+    void pollUpload(uploadId).finally(function () {
+      if (ui.polling === uploadId) ui.polling = null;
+    });
+  }
+
+  async function pollUpload(uploadId) {
+    for (let attempt = 0; attempt < 240; attempt += 1) {
+      await sleep(2500);
+      let detail;
+      try {
+        detail = await Api.get(
+          '/v1/admin/ordinance-uploads/' + encodeURIComponent(uploadId),
+        );
+      } catch (error) {
+        ui.message = { kind: 'warn', text: describe(error) };
+        render();
+        return;
+      }
+      ui.upload = {
+        ...(ui.upload || {}),
+        ...detail.upload,
+        rows: detail.rows || [],
+      };
+      ui.pages = detail.upload.ocr_text || [];
+      render();
+      if (detail.upload.status !== 'processing') {
+        const status = detail.upload.status;
+        const count = (detail.rows || []).length;
+        await load();
+        ui.message = status === 'ocr'
+          ? {
+              kind: 'success',
+              text: 'The AI read ' + count + ' row(s). Review them below.',
+            }
+          : {
+              kind: 'warn',
+              text: detail.upload.warning ||
+                ('The AI finished with status ' + status + '.'),
+            };
+        render();
+        return;
+      }
+    }
+    ui.message = {
+      kind: 'warn',
+      text: 'The AI is taking longer than expected. Refresh this page to check again.',
+    };
+    render();
   }
 
   function blocking(checks) {
@@ -89,6 +147,7 @@
         );
         ui.upload = { ...latest, ...detail.upload, rows: detail.rows || [] };
         ui.pages = detail.upload.ocr_text || [];
+        if (ui.upload.status === 'processing') startPoll(ui.upload.id);
       } else {
         ui.upload = null;
         ui.pages = [];
@@ -140,6 +199,7 @@
 
   function steps() {
     const upload = ui.upload;
+    const processing = Boolean(upload && upload.status === 'processing');
     const applied = upload && upload.status === 'applied';
     const bad = blocking(ui.checks);
     const upToDate = (ui.checks || []).some((c) => c.code === 'seed.up_to_date' && c.ok);
@@ -147,24 +207,30 @@
       {
         key: 'upload',
         title: 'Upload the ordinance',
-        done: Boolean(upload),
-        active: !upload,
-        hint: upload
-          ? `${upload.filename} · ${upload.status}`
-          : 'Word tables are read exactly; a scanned PDF is read with OCR.',
+        done: Boolean(upload && !processing),
+        active: !upload || processing,
+        hint: !upload
+          ? 'The AI reads typed and scanned PDFs or Word files.'
+          : processing
+            ? `${upload.filename} · the AI is reading it`
+            : `${upload.filename} · ${upload.status}`,
       },
       {
         key: 'matrix',
         title: 'Confirm rows into the matrix',
         done: Boolean(upload && applied),
-        active: Boolean(upload) && !applied,
+        active: Boolean(upload) && !applied && !processing,
         hint: !upload
           ? 'Waiting for an ordinance.'
-          : upload.status === 'scan'
-            ? 'This upload has no readable table.'
-            : applied
-              ? 'The matrix matches this upload.'
-              : `${uploadRows().length} row(s) ready to review.`,
+          : processing
+            ? 'Waiting for the AI to finish reading.'
+            : upload.status === 'scan'
+              ? 'This upload has no readable table.'
+              : upload.status === 'not_matrix'
+                ? 'This file is not a fare matrix.'
+                : applied
+                  ? 'The matrix matches this upload.'
+                  : `${uploadRows().length} row(s) ready to review.`,
       },
       {
         key: 'compile',
@@ -210,9 +276,21 @@
     if (!upload) {
       return { label: 'Choose an ordinance file below', action: null };
     }
+    if (upload.status === 'processing') {
+      return {
+        label: 'The AI is reading this file. The rows will appear here automatically.',
+        action: null,
+      };
+    }
     if (upload.status === 'scan') {
       return {
         label: 'This upload is a scan with no readable table. Upload the typed document.',
+        action: null,
+      };
+    }
+    if (upload.status === 'not_matrix') {
+      return {
+        label: upload.warning || 'This file is not a fare matrix.',
         action: null,
       };
     }
@@ -255,7 +333,9 @@
       pipelineHtml(stage) +
       nextHtml(next) +
       stepUpload(upload) +
-      (upload && upload.status !== 'scan' ? stepMatrix(upload, rows) : '') +
+      (upload && ['scan', 'processing', 'not_matrix'].indexOf(upload.status) === -1
+        ? stepMatrix(upload, rows)
+        : '') +
       stepCompile() +
       stepPublish() +
       eventsHtml();
@@ -295,6 +375,10 @@
 
   function stepUpload(upload) {
     const canEdit = canCompile();
+    const diff = (upload && upload.diff) || {};
+    const classification = [diff.documentType, diff.sourceType]
+      .filter(Boolean)
+      .join(' · ');
     const notice = ui.notice
       ? FF.notice(
           ui.notice.kind === 'match' || ui.notice.kind === 'applied' ? 'success' : 'warn',
@@ -303,7 +387,7 @@
       : '';
     return '<div class="card step-card" style="margin-top:16px">' +
       '<div class="card-head"><div><h3><span class="step-no">1</span> Ordinance file</h3>' +
-        '<p>Upload the signed ordinance as .docx or .pdf. Nothing is applied automatically.</p></div>' +
+        '<p>The AI reads the signed ordinance, typed or scanned, and shows every row for review. Nothing is applied automatically.</p></div>' +
         (upload ? statusPill(upload.status) : '') +
       '</div>' +
       '<div class="card-body">' +
@@ -313,6 +397,7 @@
           '<button class="btn" id="ord-upload"' + (ui.busy || !canEdit ? ' disabled' : '') + '>Upload and read</button>' +
         '</div>' +
         (upload && upload.warning ? '<p class="muted-note">' + FF.esc(upload.warning) + '</p>' : '') +
+        (classification ? '<p class="muted-note">AI classification: ' + FF.esc(classification) + '</p>' : '') +
         pagesHtml() +
       '</div>' +
     '</div>';
@@ -492,9 +577,11 @@
   function statusPill(status) {
     const cls = status === 'published' || status === 'applied'
       ? 'pill-live pill-dot'
-      : status === 'draft' || status === 'ocr'
-        ? 'pill-quiet'
-        : '';
+      : status === 'processing'
+        ? 'pill-quiet pill-dot'
+        : status === 'draft' || status === 'ocr' || status === 'not_matrix'
+          ? 'pill-quiet'
+          : '';
     return '<span class="pill ' + cls + '">' + FF.esc(status) + '</span>';
   }
 
@@ -565,7 +652,7 @@
       const url = Api.base().replace(/\/+$/, '') +
         '/v1/admin/cities/' + encodeURIComponent(cityId()) +
         '/ordinances?vehicleId=' + encodeURIComponent(ui.vehicleId) +
-        '&filename=' + encodeURIComponent(file.name);
+        '&async=1&filename=' + encodeURIComponent(file.name);
       const response = await fetch(url, {
         method: 'POST',
         headers: {
@@ -578,7 +665,17 @@
       if (!response.ok) {
         throw new Error((json && json.error && json.error.message) || 'Upload failed.');
       }
+      if (json && json.upload) {
+        ui.upload = { ...json.upload, rows: json.rows || [] };
+        ui.pages = json.ocrPages || [];
+      }
       await load();
+      if (json && json.upload && json.upload.status === 'processing') {
+        ui.message = {
+          kind: 'success',
+          text: 'The AI is reading the document. The rows will appear here automatically.',
+        };
+      }
     } catch (error) {
       ui.message = { kind: 'warn', text: describe(error) };
     } finally {

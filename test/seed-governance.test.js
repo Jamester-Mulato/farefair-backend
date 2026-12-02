@@ -354,6 +354,38 @@ test('an uploaded ordinance is parsed, diffed and applied in one action', async 
   assert.match(audit.rows[0].reason, /uploaded ordinance/);
 });
 
+test('an upload can be queued for background AI reading', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const docx = await readFile(
+    path.resolve(here, '..', '..', 'ml', 'data', 'fares',
+      'cabadbaran_city_tricycle_fare_matrix_2026-09-24.docx'),
+  );
+
+  const response = await fetch(
+    `${base}/v1/admin/cities/cabadbaran/ordinances?vehicleId=tricycle&filename=board-async.docx&async=1`,
+    {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/octet-stream',
+        authorization: `Bearer ${token}`,
+      },
+      body: docx,
+    },
+  );
+  const queued = JSON.parse(await response.text());
+  assert.equal(response.status, 202, JSON.stringify(queued).slice(0, 300));
+  assert.equal(queued.upload.status, 'processing');
+
+  let detail = null;
+  for (let attempt = 0; attempt < 240; attempt += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    detail = await api(`/v1/admin/ordinance-uploads/${queued.upload.id}`);
+    if (detail.body.upload.status !== 'processing') break;
+  }
+  assert.notEqual(detail.body.upload.status, 'processing');
+  assert.ok(detail.body.rows.length > 0, 'the background reader stored rows');
+});
+
 test('a scanned ordinance is reported as a scan, not guessed at', async () => {
   const { readFile } = await import('node:fs/promises');
   const pdf = await readFile(

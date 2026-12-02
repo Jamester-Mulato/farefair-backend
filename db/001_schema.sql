@@ -480,7 +480,8 @@ CREATE TABLE ordinance_uploads (
   bytes           INTEGER NOT NULL DEFAULT 0,
   pages           INTEGER,
   status          TEXT NOT NULL DEFAULT 'parsed'
-                  CHECK (status IN ('parsed', 'ocr', 'scan', 'error', 'applied')),
+                  CHECK (status IN ('processing', 'parsed', 'ocr', 'scan',
+                                    'not_matrix', 'error', 'applied')),
   row_count       INTEGER NOT NULL DEFAULT 0,
   diff            JSONB NOT NULL DEFAULT '{}'::jsonb,
   ocr_text        JSONB NOT NULL DEFAULT '[]'::jsonb,

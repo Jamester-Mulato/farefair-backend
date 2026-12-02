@@ -177,7 +177,7 @@ def ocr_pdf(path):
         pixmap.save(image_path)
         # A lighter page for the built-in JavaScript OCR used on hosts where
         # the Tesseract binary is not installed.
-        ocr_pixmap = page.get_pixmap(dpi=200)
+        ocr_pixmap = page.get_pixmap(dpi=150)
         ocr_path = os.path.join(folder, f"ocr-{index + 1}.png")
         ocr_pixmap.save(ocr_path)
         text = ""
