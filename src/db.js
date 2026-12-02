@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 
 /**
  * Create a small database adapter that speaks the same interface for both:
@@ -172,6 +172,75 @@ export async function createDatabase(options = {}) {
 
 export async function readSchemaSql() {
   return readFile(new URL('../db/001_schema.sql', import.meta.url), 'utf8');
+}
+
+const migrationsDir = new URL('../db/migrations/', import.meta.url);
+
+/**
+ * The migration files, in the order they must be applied.
+ *
+ * A missing directory simply means this build ships no migrations yet; that is
+ * not an error, because the base schema is still applied on a fresh database.
+ */
+async function readMigrationFiles() {
+  let entries;
+  try {
+    entries = await readdir(migrationsDir);
+  } catch (error) {
+    if (error.code === 'ENOENT') return [];
+    throw error;
+  }
+  return entries
+    .filter((name) => name.endsWith('.sql'))
+    .sort()
+    .map((name) => ({ name, url: new URL(name, migrationsDir) }));
+}
+
+/**
+ * Applies every migration that has not run against this database yet.
+ *
+ * `001_schema.sql` is only applied when the schema is absent, so a database
+ * that already exists never receives columns or tables added later. That is
+ * how a deploy can start writing a column the database does not have: every
+ * request fails at runtime while the schema check still reports "present".
+ *
+ * Migrations are recorded by filename, applied once, and each one runs in a
+ * transaction with its bookkeeping row. They must be written idempotently as a
+ * second line of defence: a database restored from a backup may already
+ * contain the change without the bookkeeping row.
+ */
+export async function runMigrations(db, { log = () => {} } = {}) {
+  await db.exec(`
+    CREATE TABLE IF NOT EXISTS farefair.schema_migrations (
+      filename   TEXT PRIMARY KEY,
+      applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    )
+  `);
+
+  const files = await readMigrationFiles();
+  const applied = [];
+
+  for (const file of files) {
+    const existing = await db.query(
+      `SELECT 1 FROM farefair.schema_migrations WHERE filename = $1 LIMIT 1`,
+      [file.name],
+    );
+    if (existing.rows.length) continue;
+
+    const sql = await readFile(file.url, 'utf8');
+    await db.transaction(async (tx) => {
+      await tx.exec(sql);
+      await tx.query(
+        `INSERT INTO farefair.schema_migrations (filename) VALUES ($1)`,
+        [file.name],
+      );
+    });
+
+    applied.push(file.name);
+    log(`applied migration ${file.name}`);
+  }
+
+  return applied;
 }
 
 /**

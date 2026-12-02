@@ -8,6 +8,7 @@ import {
   applySchema,
   createDatabase,
   readSchemaSql,
+  runMigrations,
   schemaExists,
 } from './db.js';
 import { seed } from './seed.js';
@@ -84,6 +85,12 @@ if (process.env.AUTO_MIGRATE !== 'false') {
     console.log('[farefair-api] applying schema...');
     await applySchema(db, await readSchemaSql());
   }
+  // Existing databases never re-run 001_schema.sql, so later columns and
+  // tables arrive here. Without this step a deploy can write a column the
+  // database has never seen and every sync fails with a 500.
+  await runMigrations(db, {
+    log: (message) => console.log(`[farefair-api] ${message}`),
+  });
 }
 
 if (process.env.AUTO_SEED !== 'false') {
