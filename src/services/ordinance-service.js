@@ -17,6 +17,7 @@ import { createWorker } from 'tesseract.js';
 import { ApiError } from '../lib/errors.js';
 import { recordAudit } from '../lib/auth.js';
 import { loadSeedContext, validateSeed } from './seed-service.js';
+import { completeJson, llmSettings } from './llm.js';
 
 const run = promisify(execFile);
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -174,34 +175,163 @@ async function ocrScannedPages(pages) {
   return pages;
 }
 
-async function processExtractorResult(parsed) {
-  if (parsed.kind !== 'scan_images') return parsed;
-  try {
-    const pages = Array.isArray(parsed.ocr_pages) ? parsed.ocr_pages : [];
-    await ocrScannedPages(pages);
-    const rows = parseOcrRows(pages);
-    return {
-      kind: 'pdf_ocr',
-      pages: parsed.pages,
-      rows,
-      ocr_pages: pages,
-      ocr_chars: pages.reduce(
-        (total, page) => total + String(page.text ?? '').length,
-        0,
-      ),
-      ordinance: ocrOrdinanceMetadata(pages),
-      warning: rows.length
-        ? `OCR read ${rows.length} row candidate(s) from ${pages.length} scanned page(s). Confirm the amounts against the page images before applying.`
-        : 'OCR read the scanned pages but found no fare rows. Check the page images and enter the rows manually.',
-    };
-  } catch (error) {
-    return {
-      kind: 'scan',
-      pages: parsed.pages,
-      rows: [],
-      warning: `OCR failed: ${error?.message ?? error}`,
-    };
+function normalizeModelRows(value) {
+  const rawRows = Array.isArray(value) ? value : [];
+  const rows = [];
+  for (const raw of rawRows) {
+    if (!raw || typeof raw !== 'object') continue;
+    const from = String(raw.from ?? raw.origin ?? '').trim();
+    const to = String(raw.to ?? raw.destination ?? '').trim();
+    const regular = Number(raw.regular ?? raw.fare ?? raw.amount);
+    if (
+      !from ||
+      !to ||
+      !Number.isFinite(regular) ||
+      regular < 0 ||
+      regular > 100_000
+    ) {
+      continue;
+    }
+    const rawDiscounted = raw.discounted ?? raw.discount ?? null;
+    const discounted =
+      rawDiscounted === null ||
+      rawDiscounted === undefined ||
+      rawDiscounted === ''
+        ? null
+        : Number(rawDiscounted);
+    rows.push({
+      row: rows.length + 1,
+      from: from.slice(0, 200),
+      to: to.slice(0, 200),
+      regular: Math.round(regular * 100) / 100,
+      discounted: Number.isFinite(discounted)
+        ? Math.round(discounted * 100) / 100
+        : null,
+      remark: String(raw.remark ?? '').slice(0, 200),
+      page: Number.isFinite(Number(raw.page)) ? Number(raw.page) : null,
+    });
+    if (rows.length >= 300) break;
   }
+  return rows;
+}
+
+/**
+ * The deterministic table parsers are exact when the document prints a
+ * machine-readable table. Scans and hand-typed matrices often do not, so the
+ * configured model is asked to transcribe the printed rows into the same
+ * candidate shape. Nothing is applied: the admin reviews every amount first.
+ */
+async function extractRowsWithModel(parsed) {
+  const text =
+    String(parsed.text ?? '').trim() ||
+    (Array.isArray(parsed.ocr_pages)
+      ? parsed.ocr_pages.map((page) => String(page.text ?? '')).join('\n')
+      : '');
+  if (text.length < 40) return null;
+
+  const settings = llmSettings();
+  if (!settings.enabled) return null;
+
+  const system = [
+    'You are a meticulous fare-table transcriber for Philippine city ordinances.',
+    'You receive the text of a scanned or typed ordinance. Return one JSON object:',
+    '{"ordinanceNumber":"...","title":"...","rows":[{"row":1,"from":"...","to":"...","regular":9.00,"discounted":7.20,"remark":""}]}',
+    '',
+    'Hard rules:',
+    '- Use only rows printed in the document. Never invent a row, place, or amount.',
+    '- Use the printed origin and destination labels exactly.',
+    '- regular and discounted are numbers in pesos; discounted is null when not printed.',
+    '- Row numbers are sequential from 1.',
+    '- If the document has no fare table, return empty strings and an empty rows array.',
+    '- Reply with JSON only.',
+  ].join('\n');
+  const user = [
+    'Document text:',
+    text.slice(0, 60_000),
+    '',
+    'Return the JSON object described in the system message.',
+  ].join('\n');
+
+  const result = await completeJson({
+    settings: { ...settings, reasoningEffort: 'low' },
+    system,
+    user,
+  });
+  const rows = normalizeModelRows(result.value.rows);
+  if (!rows.length) return null;
+
+  const modelNumber = String(result.value.ordinanceNumber ?? '').trim();
+  const parsedNumber = String(parsed.ordinance?.number ?? '').trim();
+  const textNumberMatch = text.match(
+    /(SPECIAL\s+)?CITY\s+ORDINANCE\s+NO\.?\s*([0-9][0-9-]*)/i,
+  );
+  const textNumber = textNumberMatch
+    ? `${textNumberMatch[1] ? 'Special City Ordinance No. ' : 'City Ordinance No. '}${textNumberMatch[2]}`
+    : '';
+  const number = /[A-Za-z]/.test(modelNumber)
+    ? modelNumber
+    : parsedNumber || textNumber || modelNumber;
+
+  return {
+    kind: 'llm',
+    pages: parsed.pages ?? null,
+    rows,
+    ocr_pages: Array.isArray(parsed.ocr_pages) ? parsed.ocr_pages : [],
+    ordinance: {
+      number,
+      title: String(
+        result.value.title ?? parsed.ordinance?.title ?? '',
+      ).trim(),
+    },
+    model: result.model,
+    latencyMs: result.latencyMs,
+    warning: `The printed table was read by ${result.model}; review every row and amount before applying.`,
+  };
+}
+
+async function processExtractorResult(parsed) {
+  if (parsed.kind === 'scan_images') {
+    try {
+      const pages = Array.isArray(parsed.ocr_pages) ? parsed.ocr_pages : [];
+      await ocrScannedPages(pages);
+      const rows = parseOcrRows(pages);
+      parsed = {
+        kind: 'pdf_ocr',
+        pages: parsed.pages,
+        rows,
+        ocr_pages: pages,
+        ocr_chars: pages.reduce(
+          (total, page) => total + String(page.text ?? '').length,
+          0,
+        ),
+        text: pages
+          .map((page) => String(page.text ?? ''))
+          .join('\n')
+          .slice(0, 60_000),
+        ordinance: ocrOrdinanceMetadata(pages),
+        warning: rows.length
+          ? `OCR read ${rows.length} row candidate(s) from ${pages.length} scanned page(s). Confirm the amounts against the page images before applying.`
+          : 'OCR read the scanned pages but found no fare rows. Check the page images and enter the rows manually.',
+      };
+    } catch (error) {
+      return {
+        kind: 'scan',
+        pages: parsed.pages,
+        rows: [],
+        warning: `OCR failed: ${error?.message ?? error}`,
+      };
+    }
+  }
+
+  const needsModel =
+    parsed.kind === 'pdf_ocr' ||
+    !Array.isArray(parsed.rows) ||
+    parsed.rows.length === 0;
+  if (needsModel) {
+    const modelResult = await extractRowsWithModel(parsed).catch(() => null);
+    if (modelResult) return modelResult;
+  }
+  return parsed;
 }
 
 async function extract(filePath) {
@@ -338,7 +468,7 @@ export async function createOrdinanceUpload(
 
   const rows = Array.isArray(parsed.rows) ? parsed.rows : [];
   const status =
-    parsed.kind === 'pdf_ocr'
+    parsed.kind === 'pdf_ocr' || parsed.kind === 'llm'
       ? 'ocr'
       : parsed.kind === 'scan'
         ? 'scan'

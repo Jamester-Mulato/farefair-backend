@@ -62,6 +62,34 @@ def docx_tables(path):
     return tables, media
 
 
+def docx_text(path):
+    """All paragraph text, including the text inside Word tables."""
+    with zipfile.ZipFile(path) as archive:
+        xml = archive.read("word/document.xml").decode("utf-8", "ignore")
+    lines = []
+    for paragraph in re.findall(r"<w:p[ >].*?</w:p>", xml, re.S):
+        text = " ".join(
+            re.sub(r"<[^>]+>", "", chunk).strip()
+            for chunk in re.findall(
+                r"<w:t(?:\s[^>]*)?>(.*?)</w:t>", paragraph, re.S
+            )
+        ).strip()
+        if text:
+            lines.append(text)
+    return "\n".join(lines)
+
+
+def docx_table_text(tables):
+    """The table cells as pipe-separated lines, so a model can follow rows."""
+    lines = []
+    for table in tables:
+        for row in table:
+            cells = [re.sub(r"\s+", " ", cell).strip() for cell in row]
+            if any(cells):
+                lines.append(" | ".join(cells))
+    return "\n".join(lines)
+
+
 def parse_tables(tables):
     rows = []
     for table in tables:
@@ -424,6 +452,7 @@ def pdf_rows(path):
             "kind": "pdf_text",
             "pages": pages,
             "rows": table_rows,
+            "text": text[:60000],
             "ordinance": ordinance_metadata(text),
             "warning": "",
         }
@@ -440,6 +469,7 @@ def pdf_rows(path):
                 "rows": candidates,
                 "ocr_pages": ocr_pages,
                 "ocr_chars": sum(len(page["text"]) for page in ocr_pages),
+                "text": ocr_text[:60000],
                 "ordinance": ordinance_metadata(ocr_text),
                 "warning": (
                     f"OCR read {len(candidates)} row candidate(s) from "
@@ -476,6 +506,7 @@ def pdf_rows(path):
         "kind": "pdf_text",
         "pages": pages,
         "rows": rows,
+        "text": text[:60000],
         "ordinance": ordinance_metadata(text),
         "warning": warning,
     }
@@ -499,12 +530,15 @@ def main():
                 )
             elif not rows:
                 warning = "No fare table was recognised in this document."
+            text = (docx_text(path) + "\n" + docx_table_text(tables))[:60000]
             result = {
                 "kind": "docx",
                 "pages": None,
                 "tables": len(tables),
                 "media": media,
                 "rows": rows,
+                "text": text,
+                "ordinance": ordinance_metadata(text),
                 "warning": warning,
             }
         elif extension == ".pdf":
@@ -518,7 +552,9 @@ def main():
             }
     except Exception as error:  # noqa: BLE001
         result = {"kind": "error", "pages": None, "rows": [], "warning": str(error)}
-    print(json.dumps(result, ensure_ascii=False))
+    # ASCII-escaped JSON survives a Windows cp1252 stdout and is decoded back
+    # by JSON.parse on the Node side. A raw peso sign used to crash the upload.
+    print(json.dumps(result, ensure_ascii=True))
     return 0
 
 
