@@ -438,6 +438,16 @@ export async function applyUpload(db, { uploadId, actor, reason, reviewedRows })
             WHERE id = $1`,
           [ordinanceId, metadata.number, metadata.title || '', externalId],
         );
+        await tx.query(
+          `UPDATE fare_matrix_entries
+              SET regulation_matrix = $3
+            WHERE matrix_version_id = $1 AND vehicle_type_id = $2`,
+          [
+            matrixId,
+            upload.vehicle_type_id,
+            [metadata.number, metadata.title].filter(Boolean).join(' — '),
+          ],
+        );
       }
     }
 
