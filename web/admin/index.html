@@ -80,7 +80,7 @@
               <label for="login-username">Username or email</label>
               <div class="field">
                 <svg class="icon field-icon" aria-hidden="true"><use href="#i-user"/></svg>
-                <input id="login-username" name="username" type="text" autocomplete="off" spellcheck="false" placeholder="jamestermulato@csucc.eu.ph" aria-describedby="login-error" required>
+                <input id="login-username" name="username" type="text" autocomplete="username" spellcheck="false" placeholder="jamestermulato@csucc.eu.ph" aria-describedby="login-error" required>
               </div>
             </div>
 
@@ -88,7 +88,7 @@
               <label for="login-password">Password</label>
               <div class="field">
                 <svg class="icon field-icon" aria-hidden="true"><use href="#i-lock"/></svg>
-                <input id="login-password" name="password" type="password" autocomplete="new-password" placeholder="Enter your password" aria-describedby="login-error" required>
+                <input id="login-password" name="password" type="password" autocomplete="current-password" placeholder="Enter your password" aria-describedby="login-error" required>
                 <button type="button" id="toggle-password" class="field-action" aria-label="Show password" aria-pressed="false">
                   <svg class="icon" aria-hidden="true"><use href="#i-eye"/></svg>
                 </button>
@@ -97,30 +97,14 @@
 
             <div id="login-error" class="form-error" role="alert" hidden></div>
 
+            <p class="field-hint">Accounts lock for 15 minutes after 5 failed attempts. Sessions expire after 8 hours.</p>
+
             <button type="submit" id="login-submit" class="btn btn-primary btn-block">
               <span id="login-submit-label">Sign in</span>
               <span id="login-spinner" class="spinner" hidden aria-hidden="true"></span>
             </button>
           </form>
 
-          <details class="demo-access" id="demo-access">
-            <summary>Seeded accounts</summary>
-            <div class="demo-list">
-              <div class="demo-row">
-                <div><strong>Jamester Mulato</strong><span class="muted">jamestermulato@csucc.eu.ph</span></div>
-                <span class="mini-tag">Super admin</span>
-              </div>
-              <div class="demo-row">
-                <div><strong>Aira Sandigan</strong><span class="muted">airasandigan@csucc.eu.ph</span></div>
-                <span class="mini-tag">Super admin</span>
-              </div>
-              <div class="demo-row">
-                <div><strong>Sam Yangao</strong><span class="muted">samyangao@csucc.eu.ph</span></div>
-                <span class="mini-tag">Super admin</span>
-              </div>
-            </div>
-            <p class="demo-note">Passwords are scrypt hashes in PostgreSQL: <code>farefair</code> on a local reset, <code>SEED_DEMO_PASSWORD</code> on a hosted instance. Sign in with the full email, or the part before the <code>@</code>.</p>
-          </details>
         </section>
 
         <aside class="lv-aside" aria-hidden="true">
@@ -263,7 +247,6 @@
     <div class="modal-foot" id="modal-foot"></div>
   </dialog>
 
-  <script src="js/sha256.js"></script>
   <script src="js/api.js?v=2"></script>
   <script src="js/credentials.js"></script>
   <script src="js/data.js"></script>

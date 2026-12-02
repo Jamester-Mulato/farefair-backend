@@ -575,6 +575,21 @@
       '</div>';
     });
 
+    const securityEvents = state.security && Array.isArray(state.security.recent)
+      ? state.security.recent.slice(0, 5)
+      : [];
+    const securityRows = securityEvents.map(function (event) {
+      const label = {
+        'auth.login': 'Signed in',
+        'auth.failed': 'Failed attempt',
+        'auth.locked': 'Lockout',
+        'auth.logout': 'Signed out',
+      }[event.action] || event.action;
+      return '<div class="ov-security-row"><span class="ov-muted">' +
+        esc(Data.formatDateTime(new Date(event.at))) + '</span><strong>' +
+        esc(label) + '</strong></div>';
+    }).join('');
+
     const html =
       '<section class="ov-hero">' +
         '<div class="ov-hero-top">' +
@@ -652,6 +667,13 @@
         '</section>' +
 
         '<section class="ov-card ov-span-4">' +
+          '<header class="ov-card-head"><div><span class="ov-label">Security</span><h3>Recent sign-ins</h3></div>' +
+            '<button type="button" class="btn btn-ghost btn-sm" id="overview-audit">Audit log</button></header>' +
+          (securityRows ? '<div class="ov-security">' + securityRows + '</div>'
+            : '<p class="ov-muted">No sign-in activity recorded yet.</p>') +
+        '</section>' +
+
+        '<section class="ov-card ov-span-4">' +
           '<header class="ov-card-head"><div><span class="ov-label">Coverage</span><h3>City datasets</h3></div>' +
             '<span class="pill pill-live pill-dot">Live</span></header>' +
           '<div class="card-body ov-cities">' + cityRows + '</div>' +
@@ -671,6 +693,8 @@
     if (seeAll) seeAll.addEventListener('click', function () { FF.navigate('trips'); });
     const cityButton = FF.byId('overview-cities');
     if (cityButton) cityButton.addEventListener('click', function () { FF.navigate('cities'); });
+    const auditButton = FF.byId('overview-audit');
+    if (auditButton) auditButton.addEventListener('click', function () { FF.navigate('audit'); });
     const faresButton = FF.byId('overview-fares');
     if (faresButton) faresButton.addEventListener('click', function () {
       FF.ensureFareSelection();

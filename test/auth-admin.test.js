@@ -134,6 +134,30 @@ test('repeated failures lock the login until the window expires', async () => {
   assert.equal(locked.body.error.code, 'TOO_MANY_ATTEMPTS');
 });
 
+test('a known account lockout is written to the database', async () => {
+  const email = 'lockme@farefair.test';
+  await db.query(
+    `INSERT INTO admin_users
+       (email, display_name, role, password_hash)
+     VALUES ($1,$2,'viewer',$3)`,
+    [email, 'Lock Me', hashForTest('farefair')],
+  );
+
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    assert.equal((await login(email, 'wrong')).status, 401);
+  }
+
+  const row = await db.query(
+    `SELECT failed_login_count, locked_until
+       FROM admin_users
+      WHERE email = $1`,
+    [email],
+  );
+  assert.equal(row.rows.length, 1);
+  assert.ok(row.rows[0].locked_until);
+  assert.ok(new Date(row.rows[0].locked_until).getTime() > Date.now());
+});
+
 test('sessions resolve through /v1/auth/me and are revoked on logout', async () => {
   assert.equal((await api('/v1/auth/me')).status, 401);
 
@@ -437,6 +461,74 @@ test('activating the focus city is idempotent and audited', async () => {
 
   const audit = await api('/v1/audit?action=city.activate&limit=5');
   assert.ok(audit.body.data.some((row) => row.entityId === 'cabadbaran'));
+});
+
+test('administrators can delete a trip and the audit keeps the record', async () => {
+  const sync = await api('/v1/sync', {
+    method: 'POST',
+    body: {
+      deviceId: 'dev-delete-test-0001',
+      appVersion: '1.0.0',
+      seedVersion: 0,
+      cityId: 'cabadbaran',
+      trips: [
+        {
+          clientTripId: 'trip-delete-test-1',
+          origin: 'Poblacion 1, Cabadbaran City',
+          destination: 'Bayabas, Cabadbaran City',
+          distanceKm: 3,
+          durationSeconds: 600,
+          passengers: 1,
+          isPakyaw: false,
+          discounted: false,
+          fareMin: 50,
+          fareMax: 50,
+          farePaid: 50,
+          fareRows: [4],
+          fareBasis: 'CTFRB 24 Sep 2026',
+          instrumentId: 'cabadbaran-board-matrix-2026-09-24',
+          isComposed: false,
+          recordedAt: '2026-12-03T00:00:00.000Z',
+          points: [],
+        },
+      ],
+    },
+  });
+  assert.equal(sync.status, 200);
+
+  const list = await api('/v1/trips?limit=200');
+  const trip = list.body.data.find(
+    (row) => row.reference === 'SYNC-trip-delete-test-1',
+  );
+  assert.ok(trip);
+
+  const denied = await api('/v1/admin/trips/' + trip.id, {
+    method: 'DELETE',
+    token: lguToken,
+  });
+  assert.equal(denied.status, 403);
+
+  const deleted = await api('/v1/admin/trips/' + trip.id, {
+    method: 'DELETE',
+    token: adminToken,
+    body: { reason: 'test cleanup' },
+  });
+  assert.equal(deleted.status, 200);
+  assert.equal(deleted.body.deleted, true);
+
+  assert.equal((await api('/v1/trips/' + trip.id)).status, 404);
+
+  const audit = await db.query(
+    `SELECT action, entity_id, before_data
+       FROM audit_events
+      WHERE action = 'trip.delete' AND entity_id = $1`,
+    [trip.id],
+  );
+  assert.equal(audit.rows.length, 1);
+  assert.equal(
+    audit.rows[0].before_data.trip.reference,
+    'SYNC-trip-delete-test-1',
+  );
 });
 
 test('manual audit events are append-only server records', async () => {

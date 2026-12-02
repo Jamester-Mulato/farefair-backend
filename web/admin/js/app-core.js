@@ -132,6 +132,7 @@ window.FF = (function () {
     dataLoading: false,
     dataError: null,
     trips: [],
+    security: null,
     audit: sanitizeAudit(readJson('localStorage', KEYS.audit, [])),
     overrides: normalizeOverrides(readJson('localStorage', KEYS.overrides, null)),
     route: 'overview',

@@ -17,10 +17,15 @@ import { parseBody } from '../lib/validate.js';
 
 const MAX_ATTEMPTS = 5;
 const LOCKOUT_MS = 15 * 60 * 1000;
+const LOCKOUT_MINUTES = 15;
+// A single address may probe many usernames; the per-account lockout alone
+// would not slow that down.
+const MAX_IP_ATTEMPTS = 20;
 
 export function authRoutes(db) {
   const router = express.Router();
   const attempts = new Map();
+  const ipAttempts = new Map();
 
   router.post(
     '/auth/login',
@@ -35,6 +40,16 @@ export function authRoutes(db) {
 
       const key = input.login.trim().toLowerCase();
       const now = Date.now();
+      const ip = req.ip || req.socket?.remoteAddress || 'unknown';
+      const ipState = ipAttempts.get(ip);
+      if (ipState && ipState.until > now) {
+        const seconds = Math.ceil((ipState.until - now) / 1000);
+        throw new ApiError(
+          429,
+          'TOO_MANY_ATTEMPTS',
+          `Too many failed sign-in attempts from this address. Try again in ${seconds}s.`,
+        );
+      }
       const state = attempts.get(key);
       if (state && state.until > now) {
         const seconds = Math.ceil((state.until - now) / 1000);
@@ -58,6 +73,20 @@ export function authRoutes(db) {
       );
       const user = found.rows[0] ?? null;
 
+      // The database lockout survives a restart and is shared by every API
+      // instance; the in-memory map above only covers unknown usernames.
+      if (user?.locked_until) {
+        const until = new Date(user.locked_until).getTime();
+        if (Number.isFinite(until) && until > now) {
+          const seconds = Math.ceil((until - now) / 1000);
+          throw new ApiError(
+            429,
+            'ACCOUNT_LOCKED',
+            `This account is locked after repeated failed sign-ins. Try again in ${seconds}s.`,
+          );
+        }
+      }
+
       const valid = user
         ? verifyPassword(input.password, user.password_hash)
         : (verifyDummy(input.password), false);
@@ -74,10 +103,41 @@ export function authRoutes(db) {
           current.until = now + LOCKOUT_MS;
         }
         attempts.set(key, current);
+
+        const previousIp = ipAttempts.get(ip);
+        const ipExpired =
+          previousIp && previousIp.until > 0 && previousIp.until <= now;
+        const currentIp =
+          ipExpired || !previousIp ? { count: 0, until: 0 } : previousIp;
+        currentIp.count += 1;
+        if (currentIp.count >= MAX_IP_ATTEMPTS) {
+          currentIp.count = 0;
+          currentIp.until = now + LOCKOUT_MS;
+        }
+        ipAttempts.set(ip, currentIp);
+
+        if (user) {
+          const failures = Number(user.failed_login_count || 0) + 1;
+          const lock = failures >= MAX_ATTEMPTS;
+          await db.query(
+            `UPDATE admin_users
+                SET failed_login_count = $2,
+                    locked_until = CASE
+                      WHEN $3 THEN now() + make_interval(mins => $4)
+                      ELSE locked_until
+                    END
+              WHERE id = $1`,
+            [user.id, lock ? 0 : failures, lock, LOCKOUT_MINUTES],
+          );
+        }
+
         await recordAudit(db, {
+          actorId: user?.id ?? null,
           actorName: input.login,
           role: 'guest',
           action: 'auth.failed',
+          entityType: user ? 'admin_user' : '',
+          entityId: user?.id ?? null,
           detail: { summary: `Failed sign-in attempt for "${input.login}"` },
         });
         throw new ApiError(
@@ -88,6 +148,7 @@ export function authRoutes(db) {
       }
 
       attempts.delete(key);
+      ipAttempts.delete(ip);
 
       const token = issueToken();
       const session = await db.query(
@@ -98,7 +159,11 @@ export function authRoutes(db) {
       );
 
       await db.query(
-        `UPDATE admin_users SET last_login_at = now() WHERE id = $1`,
+        `UPDATE admin_users
+            SET last_login_at = now(),
+                failed_login_count = 0,
+                locked_until = NULL
+          WHERE id = $1`,
         [user.id],
       );
 
@@ -112,11 +177,33 @@ export function authRoutes(db) {
         detail: { summary: 'Signed in to the admin console' },
       });
 
+      const recent = await db.query(
+        `SELECT action, occurred_at, detail
+           FROM audit_events
+          WHERE actor_id = $1
+            AND action IN ('auth.login', 'auth.failed', 'auth.locked', 'auth.logout')
+          ORDER BY occurred_at DESC
+          LIMIT 10`,
+        [user.id],
+      );
+
       res.json({
         token,
         tokenType: 'Bearer',
         expiresAt: session.rows[0].expires_at,
         user: publicUser(user),
+        // Shown once on the dashboard: a successful sign-in is itself a
+        // security event, and the account should see the recent trail.
+        security: {
+          previousLoginAt: user.last_login_at,
+          loginAt: new Date().toISOString(),
+          ip: req.ip || '',
+          recent: recent.rows.map((row) => ({
+            action: row.action,
+            at: row.occurred_at,
+            summary: row.detail?.summary ?? '',
+          })),
+        },
       });
     }),
   );
@@ -126,6 +213,29 @@ export function authRoutes(db) {
     requireAuth(db),
     asyncHandler(async (req, res) => {
       res.json({ user: req.admin });
+    }),
+  );
+
+  router.get(
+    '/auth/security',
+    requireAuth(db),
+    asyncHandler(async (req, res) => {
+      const recent = await db.query(
+        `SELECT action, occurred_at, detail
+           FROM audit_events
+          WHERE actor_id = $1
+            AND action IN ('auth.login', 'auth.failed', 'auth.locked', 'auth.logout')
+          ORDER BY occurred_at DESC
+          LIMIT 20`,
+        [req.admin.id],
+      );
+      res.json({
+        events: recent.rows.map((row) => ({
+          action: row.action,
+          at: row.occurred_at,
+          summary: row.detail?.summary ?? '',
+        })),
+      });
     }),
   );
 

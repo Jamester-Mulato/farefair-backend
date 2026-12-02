@@ -240,6 +240,17 @@
   color: var(--ink);
 }
 .ov-muted { font-size: 11.5px; line-height: 1.45; color: var(--muted); }
+.ov-security { display: flex; flex-direction: column; }
+.ov-security-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 0;
+  border-bottom: 1px solid rgba(20, 37, 28, 0.08);
+  font-size: 11.5px;
+}
+.ov-security-row:last-child { border-bottom: 0; }
+.ov-security-row strong { font-weight: 700; }
 .ov-card-foot {
   display: flex;
   align-items: center;

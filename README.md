@@ -63,9 +63,8 @@ holds a lock on its directory.
 
 ### Demo accounts
 
-Local password `farefair`, or whatever `SEED_DEMO_PASSWORD` was set before the first seed.
-Per-person overrides (`SEED_PASSWORD_JAMESTER`, `SEED_PASSWORD_AIRA`, `SEED_PASSWORD_SAM`) win
-over the shared demo password.
+Set `SEED_DEMO_PASSWORD` (or the per-person overrides) before the first seed. No password is
+committed to the repository; the API stores only a salted scrypt hash.
 
 | Login | Role |
 | --- | --- |

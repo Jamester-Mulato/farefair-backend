@@ -177,6 +177,7 @@
     const start = (ui.tripPage - 1) * TRIPS_PER_PAGE;
     const slice = list.slice(start, start + TRIPS_PER_PAGE);
 
+    const canDelete = state.user && state.user.role === 'super_admin';
     let rows = '';
     slice.forEach(function (trip) {
       rows += '<tr>' +
@@ -191,7 +192,12 @@
           '<span class="muted" style="font-size:.67rem">' + esc(FF.discountLabel(trip.discountType)) + '</span></td>' +
         '<td data-label="Status"><span title="' + esc(trip.flagReason || 'Within customary range') + '">' +
           FF.tripStatusBadge(trip.status) + '</span></td>' +
-        '<td class="actions-col"><button type="button" class="btn btn-outline btn-sm" data-trip-view="' + esc(trip.id) + '">View</button></td>' +
+        '<td class="actions-col">' +
+          '<button type="button" class="btn btn-outline btn-sm" data-trip-view="' + esc(trip.id) + '">View</button>' +
+          (canDelete
+            ? ' <button type="button" class="btn btn-danger btn-sm" data-trip-delete="' + esc(trip.id) + '">Delete</button>'
+            : '') +
+        '</td>' +
       '</tr>';
     });
 
@@ -209,6 +215,36 @@
 
     FF.qsa('[data-trip-view]', results).forEach(function (button) {
       button.addEventListener('click', function () { FF.openTripModal(button.getAttribute('data-trip-view')); });
+    });
+    FF.qsa('[data-trip-delete]', results).forEach(function (button) {
+      button.addEventListener('click', function () {
+        const id = button.getAttribute('data-trip-delete');
+        const trip = state.trips.filter(function (item) { return item.id === id; })[0];
+        if (!trip) return;
+        FF.confirmModal({
+          eyebrow: 'Delete trip',
+          title: 'Remove ' + esc(trip.reference) + '?',
+          message: 'This deletes the trip from the database. The full record and its breadcrumb trail are copied into the audit log first, so the evidence is not lost.',
+          tone: 'danger',
+          confirmLabel: 'Delete trip',
+          onConfirm: async function () {
+            button.disabled = true;
+            try {
+              await window.FareFairApi.request(
+                'DELETE',
+                '/v1/admin/trips/' + encodeURIComponent(id),
+                { reason: 'Removed from the admin dashboard' }
+              );
+              state.trips = state.trips.filter(function (item) { return item.id !== id; });
+              FF.toast('Trip deleted. The audit log keeps a copy.', 'success');
+              renderTrips();
+            } catch (error) {
+              button.disabled = false;
+              FF.toast(error && error.message ? error.message : 'Could not delete the trip.', 'error');
+            }
+          },
+        });
+      });
     });
     FF.qsa('[data-trip-page]', results).forEach(function (button) {
       button.addEventListener('click', function () {
@@ -486,7 +522,7 @@
       FF.pageHead(
         'Workspace configuration',
         'Dataset source, seeded accounts and the PostgreSQL working state.',
-        '<span class="pill pill-quiet">' + icon('gear') + ' Super admin only</span>'
+        '<span class="pill pill-quiet">' + icon('gear') + ' Admin only</span>'
       ) +
       '<div class="grid-2">' +
         '<div class="stack">' +

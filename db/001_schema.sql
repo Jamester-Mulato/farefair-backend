@@ -377,7 +377,9 @@ CREATE TABLE admin_users (
   is_active     BOOLEAN NOT NULL DEFAULT TRUE,
   created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
-  last_login_at TIMESTAMPTZ
+  last_login_at TIMESTAMPTZ,
+  failed_login_count INTEGER NOT NULL DEFAULT 0,
+  locked_until  TIMESTAMPTZ
 );
 
 CREATE UNIQUE INDEX admin_users_email_idx ON admin_users (lower(email));

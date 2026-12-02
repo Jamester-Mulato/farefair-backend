@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises';
-import { createHash, scryptSync } from 'node:crypto';
+import { createHash, randomBytes, scryptSync } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -944,7 +944,9 @@ function arrayLiteral(values) {
 }
 
 function hashPassword(password) {
-  const salt = 'farefair-seed-salt';
+  // A fresh salt per account: a shared fixture salt would let one rainbow
+  // table cover every seeded identity.
+  const salt = randomBytes(16).toString('hex');
   const hash = scryptSync(password, salt, 64).toString('hex');
   return `scrypt$${salt}$${hash}`;
 }

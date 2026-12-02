@@ -445,6 +445,74 @@ export function adminRoutes(db) {
   );
 
   // -------------------------------------------------------------------------
+  // Trip records
+  // -------------------------------------------------------------------------
+
+  /**
+   * Remove one recorded trip from the dashboard.
+   *
+   * The row is deleted for real — the trip list, CSV export and analytics all
+   * read the same tables, so a soft flag would have to be honoured in every
+   * query. Before the delete, the whole row and its breadcrumb trail are copied
+   * into the append-only audit event, so the evidence survives the removal.
+   * Only a full administrator may do this; editors and analysts cannot.
+   */
+  router.delete(
+    '/admin/trips/:tripId',
+    requireAuth(db),
+    asyncHandler(async (req, res) => {
+      requireRole(req.admin, ['admin']);
+
+      const parsed = z.string().uuid().safeParse(req.params.tripId);
+      if (!parsed.success) {
+        throw new ApiError(400, 'INVALID_TRIP_ID', 'Trip id must be a UUID.');
+      }
+      const tripId = parsed.data;
+
+      const found = await db.query(
+        `SELECT * FROM v_trip_enriched WHERE id = $1`,
+        [tripId],
+      );
+      const trip = found.rows[0];
+      if (!trip) {
+        throw new ApiError(404, 'TRIP_NOT_FOUND', 'Trip not found.');
+      }
+
+      const points = await db.query(
+        `SELECT seq, recorded_at, lat, lng
+           FROM trip_points
+          WHERE trip_id = $1
+          ORDER BY seq`,
+        [tripId],
+      );
+
+      await db.transaction(async (tx) => {
+        await recordAudit(tx, {
+          actorId: req.admin.id,
+          actorName: req.admin.displayName,
+          role: req.admin.role,
+          action: 'trip.delete',
+          entityType: 'trip',
+          entityId: tripId,
+          cityId: trip.city_id,
+          reason: String(req.body?.reason ?? '').trim().slice(0, 500),
+          before: { trip, points: points.rows },
+          detail: {
+            summary: `Deleted trip ${trip.reference} (${trip.origin} -> ${trip.destination})`,
+          },
+        });
+        await tx.query(`DELETE FROM trips WHERE id = $1`, [tripId]);
+      });
+
+      res.json({
+        deleted: true,
+        id: tripId,
+        reference: trip.reference,
+      });
+    }),
+  );
+
+  // -------------------------------------------------------------------------
   // Fare seed governance
   // -------------------------------------------------------------------------
 

@@ -184,6 +184,14 @@
     FF.fillChrome();
     FF.startSessionWatch();
     FF.setDataSourcePill();
+    if (!state.security && window.FareFairApi && window.FareFairApi.live()) {
+      try {
+        const result = await window.FareFairApi.get('/v1/auth/security');
+        state.security = { recent: result.events || [] };
+      } catch (error) {
+        // The dedicated audit page still has the full trail.
+      }
+    }
     state.route = FF.routeFromHash();
     if (!state.data) {
       await FF.loadDataAndRender();
@@ -271,6 +279,7 @@
         try {
           const result = await api.login(loginValue, password);
           user = toAdminUser(result.user);
+          state.security = result.security || null;
         } catch (error) {
           if (error && error.status === 429) {
             setLockout({ count: 0, until: Date.now() + LOCKOUT_MS });
@@ -312,7 +321,12 @@
       loginForm.reset();
       passwordInput.value = '';
       await openConsole(user);
-      FF.toast('Signed in as ' + user.name + '.');
+      const security = state.security;
+      const previous = security && security.previousLoginAt
+        ? ' Previous sign-in: ' + Data.formatDateTime(new Date(security.previousLoginAt)) + '.'
+        : ' This is the first recorded sign-in for this account.';
+      const address = security && security.ip ? ' from ' + security.ip : '';
+      FF.toast('Signed in as ' + user.name + address + '.' + previous, 'info', 8000);
     } catch (error) {
       setLoginBusy(false);
       setLoginError(

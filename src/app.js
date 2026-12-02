@@ -28,6 +28,32 @@ const adminDir = process.env.ADMIN_DIR
 export async function createApp(db, { openapiPath } = {}) {
   const app = express();
   app.disable('x-powered-by');
+
+  // Browser hardening. The admin console loads only its own scripts and
+  // styles, so a same-origin policy is enough; connect-src still allows a
+  // separately hosted API over HTTPS.
+  app.use((req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader(
+      'Permissions-Policy',
+      'camera=(), microphone=(), geolocation=()',
+    );
+    if (process.env.NODE_ENV === 'production') {
+      res.setHeader(
+        'Strict-Transport-Security',
+        'max-age=31536000; includeSubDomains',
+      );
+    }
+    if (req.path.startsWith('/admin')) {
+      res.setHeader(
+        'Content-Security-Policy',
+        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self' https: http://localhost:* http://127.0.0.1:*; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
+      );
+    }
+    next();
+  });
   // Tunnels and managed hosts terminate TLS in front of the process, so the
   // client address and protocol arrive in X-Forwarded-* headers. Express wants
   // a Boolean, a hop count or a list of addresses here — a literal "true"
@@ -126,6 +152,7 @@ export async function createApp(db, { openapiPath } = {}) {
           audit: '/v1/audit',
           login: 'POST /v1/auth/login',
           me: '/v1/auth/me',
+          security: '/v1/auth/security',
           logout: 'POST /v1/auth/logout',
           accounts: '/v1/auth/accounts',
           adminFareUpdate:
@@ -133,6 +160,7 @@ export async function createApp(db, { openapiPath } = {}) {
           adminFareRouteUpdate:
             'PUT /v1/admin/cities/:cityId/fare-routes/:rowNumber',
           adminActivateCity: 'POST /v1/admin/cities/:cityId/activate',
+          adminTripDelete: 'DELETE /v1/admin/trips/:tripId',
           adminAudit: 'POST /v1/admin/audit',
           adminConsole: '/admin/',
           openapi: '/openapi.json',
