@@ -101,7 +101,7 @@ export async function loadSeedContext(db, cityId, vehicleId) {
  */
 export async function validateSeed(
   db,
-  { cityId, vehicleId, audience = 'commuter' },
+  { cityId, vehicleId, audience = 'lgu' },
 ) {
   const checks = [];
   const context = await loadSeedContext(db, cityId, vehicleId);
@@ -384,7 +384,7 @@ function buildPayload({
   version,
   matrix,
   routes,
-  audience = 'commuter',
+  audience = 'lgu',
 }) {
   const regulars = routes.map((row) => Number(row.regular_fare));
   const discounteds = routes.map((row) => Number(row.discounted_fare));
@@ -459,7 +459,7 @@ function buildPayload({
 
 export async function compileSeed(
   db,
-  { cityId, vehicleId, actor, reason, audience = 'commuter' },
+  { cityId, vehicleId, actor, reason, audience = 'lgu' },
 ) {
   const validation = await validateSeed(db, { cityId, vehicleId, audience });
   if (!validation.ok) {

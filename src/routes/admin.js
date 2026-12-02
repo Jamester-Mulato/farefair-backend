@@ -539,7 +539,7 @@ export function adminRoutes(db) {
       const input = parseBody(
         z.object({
           vehicleId: z.string().min(1).max(60),
-          audience: z.enum(['commuter', 'lgu']).default('commuter'),
+          audience: z.enum(['commuter', 'lgu']).default('lgu'),
         }),
         req,
       );
@@ -563,7 +563,7 @@ export function adminRoutes(db) {
       const input = parseBody(
         z.object({
           vehicleId: z.string().min(1).max(60),
-          audience: z.enum(['commuter', 'lgu']).default('commuter'),
+          audience: z.enum(['commuter', 'lgu']).default('lgu'),
           reason: seedReason,
         }),
         req,
