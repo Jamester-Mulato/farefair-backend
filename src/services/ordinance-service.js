@@ -19,7 +19,11 @@ import { loadSeedContext, validateSeed } from './seed-service.js';
 
 const run = promisify(execFile);
 const here = path.dirname(fileURLToPath(import.meta.url));
-const repoRoot = path.resolve(here, '..', '..', '..');
+// The deployed repository root is the directory that contains `src/`, `tools/`
+// and `web/`. Locally that is `backend/`; on Render it is the service root.
+// `repoRoot` is only used to find the optional local `ml/.venv`.
+const backendRoot = path.resolve(here, '..', '..');
+const repoRoot = path.resolve(backendRoot, '..');
 
 function pythonBinary() {
   if (process.env.FAREFAIR_PYTHON) return process.env.FAREFAIR_PYTHON;
@@ -35,7 +39,7 @@ function pythonBinary() {
 
 async function extract(filePath) {
   const { stdout } = await run(pythonBinary(), [
-    path.join(repoRoot, 'backend', 'tools', 'ordinance_extract.py'),
+    path.join(backendRoot, 'tools', 'ordinance_extract.py'),
     filePath,
   ]);
   return JSON.parse(stdout);

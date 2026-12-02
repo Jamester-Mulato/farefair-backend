@@ -12,7 +12,8 @@ services:
     runtime: node
     plan: free
     region: singapore
-    buildCommand: npm ci --omit=dev
+    # The ordinance uploader is a Python helper; PyMuPDF reads the PDF table.
+    buildCommand: npm ci --omit=dev && (python3 -m pip --version || python3 -m ensurepip --user) && python3 -m pip install --user --no-cache-dir -r requirements.txt
     startCommand: node src/server.js
     healthCheckPath: /health
     envVars:

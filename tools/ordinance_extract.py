@@ -203,11 +203,162 @@ def candidate_rows(pages):
     return rows
 
 
+def _pdf_amounts(cell):
+    """Reads one table cell that may hold one or several printed amounts.
+
+    PyMuPDF often splits "15.00" into "15 00" followed by a separate "." line,
+    so the decimal point has to be reconstructed before the generic money
+    parser sees it.
+    """
+    text = str(cell or "")
+    found = re.findall(r"(\d+)\s+(\d{2})\s*\.", text)
+    if found:
+        return [float(f"{whole}.{cents}") for whole, cents in found]
+    values = []
+    for line in text.splitlines():
+        value = money(line)
+        if value is not None:
+            values.append(value)
+    return values
+
+
+def _pdf_table_row(raw, page_number, counter):
+    """Turns one PyMuPDF table row into fare rows.
+
+    The 2009-01-style PDFs print a numbered heading followed by sub-rows such
+    as "- Bugho 10.00". The table extractor keeps those sub-rows in the same
+    cell, so the destination labels and the amount column are paired from the
+    bottom when there are fewer amounts than labels.
+    """
+    if not raw:
+        return []
+    cells = [str(cell or "") for cell in raw]
+    if len(cells) >= 4:
+        number_cell, description, regular_cell, discounted_cell = (
+            cells[0],
+            cells[1],
+            cells[2],
+            cells[3],
+        )
+    elif len(cells) == 3:
+        number_cell, description, regular_cell, discounted_cell = (
+            cells[0],
+            cells[0],
+            cells[1],
+            cells[2],
+        )
+    else:
+        return []
+
+    regulars = _pdf_amounts(regular_cell)
+    if not regulars:
+        return []
+    discounteds = _pdf_amounts(discounted_cell)
+
+    number_match = re.match(r"^\s*(\d{1,3})\s*[.)]?", number_cell)
+    number = int(number_match.group(1)) if number_match else None
+
+    lines = [
+        re.sub(r"\s+", " ", line).strip()
+        for line in description.splitlines()
+    ]
+    lines = [line for line in lines if line and line not in {"-", ".", ":"}]
+    if lines:
+        match = re.match(r"^\s*(\d{1,3})\s*[.)]?\s*(.*)$", lines[0])
+        if match:
+            if number is None:
+                number = int(match.group(1))
+            lines[0] = match.group(2).strip()
+            if not lines[0]:
+                lines.pop(0)
+
+    joined = " ".join(lines)
+    origin = "Poblacion"
+    if re.search(r"From\s+POBLACION\s+Terminal\s+to", joined, re.I):
+        origin = "Poblacion Terminal"
+    elif re.search(r"From\s+CALAMBA\s+to", joined, re.I):
+        origin = "Calamba"
+    elif re.search(r"From\s+POBLACION\s+to", joined, re.I):
+        origin = "Poblacion"
+
+    destinations = []
+    for line in lines:
+        cleaned = re.sub(
+            r"^From\s+.*?\s+to\s*:?\s*",
+            "",
+            line,
+            flags=re.I,
+        ).strip()
+        cleaned = re.sub(
+            r"\s+and\s+Vice[- ]Versa.*$",
+            "",
+            cleaned,
+            flags=re.I,
+        ).strip()
+        cleaned = re.sub(r"^[-–—]\s*", "", cleaned).strip()
+        cleaned = re.sub(r"\s*[-–—]\s*$", "", cleaned).strip()
+        if not cleaned or cleaned in {"-", "."}:
+            continue
+        if re.search(r"^From\s+.*\s+to$", cleaned, re.I):
+            continue
+        if "Tricycle Plying" in cleaned:
+            destinations.append("Poblacion")
+            continue
+        destinations.append(cleaned)
+
+    if not destinations:
+        destinations = [origin]
+    if len(destinations) > len(regulars):
+        destinations = destinations[len(destinations) - len(regulars):]
+
+    rows = []
+    for index, amount in enumerate(regulars):
+        destination = destinations[index] if index < len(destinations) else origin
+        rows.append(
+            {
+                "row": counter + index + 1,
+                "from": origin,
+                "to": destination,
+                "regular": amount,
+                "discounted": (
+                    discounteds[index] if index < len(discounteds) else None
+                ),
+                "remark": "",
+                "page": page_number,
+            }
+        )
+    return rows
+
+
 def pdf_rows(path):
     import pymupdf
 
     document = pymupdf.open(path)
     pages = len(document)
+    table_rows = []
+    counter = 0
+    for page in document:
+        try:
+            tables = page.find_tables().tables
+        except Exception:
+            tables = []
+        for table in tables:
+            try:
+                data = table.extract()
+            except Exception:
+                continue
+            for raw in data:
+                parsed = _pdf_table_row(raw, page.number + 1, counter)
+                table_rows.extend(parsed)
+                counter += len(parsed)
+    if table_rows:
+        return {
+            "kind": "pdf_text",
+            "pages": pages,
+            "rows": table_rows,
+            "warning": "",
+        }
+
     text = "\n".join(page.get_text() for page in document)
     chars = len(text.strip())
     if chars < 40:
