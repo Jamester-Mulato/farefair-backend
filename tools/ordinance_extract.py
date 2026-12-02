@@ -172,16 +172,17 @@ def ocr_pdf(path):
     folder = tempfile.mkdtemp(prefix="farefair-ocr-")
     pages = []
     for index, page in enumerate(document):
-        pixmap = page.get_pixmap(dpi=400)
-        image_path = os.path.join(folder, f"page-{index + 1}.png")
-        pixmap.save(image_path)
-        # A lighter page for the built-in JavaScript OCR used on hosts where
-        # the Tesseract binary is not installed.
-        ocr_pixmap = page.get_pixmap(dpi=150)
-        ocr_path = os.path.join(folder, f"ocr-{index + 1}.png")
-        ocr_pixmap.save(ocr_path)
+        # Render has no Tesseract binary, so the 400-dpi OCR image would be
+        # rendered and discarded. Only pay for it when a binary will use it.
         text = ""
+        image_path = ""
+        width = 0
+        height = 0
         if binary:
+            pixmap = page.get_pixmap(dpi=300)
+            image_path = os.path.join(folder, f"page-{index + 1}.png")
+            pixmap.save(image_path)
+            width, height = pixmap.width, pixmap.height
             result = subprocess.run(
                 [binary, image_path, "stdout", "--psm", "4"],
                 capture_output=True,
@@ -190,19 +191,29 @@ def ocr_pdf(path):
                 errors="ignore",
             )
             text = result.stdout or ""
+            del pixmap
 
-        preview = page.get_pixmap(dpi=110)
+        # A lighter page for the vision model and the built-in JavaScript OCR.
+        ocr_pixmap = page.get_pixmap(dpi=120)
+        ocr_path = os.path.join(folder, f"ocr-{index + 1}.png")
+        ocr_pixmap.save(ocr_path)
+        if not width:
+            width, height = ocr_pixmap.width, ocr_pixmap.height
+        del ocr_pixmap
+
+        preview = page.get_pixmap(dpi=90)
         preview_path = os.path.join(folder, f"preview-{index + 1}.jpg")
-        preview.save(preview_path, jpg_quality=55)
+        preview.save(preview_path, jpg_quality=45)
         with open(preview_path, "rb") as handle:
             encoded = base64.b64encode(handle.read()).decode("ascii")
+        del preview
 
         pages.append(
             {
                 "page": index + 1,
                 "text": text.strip(),
-                "width": pixmap.width,
-                "height": pixmap.height,
+                "width": width,
+                "height": height,
                 "image": encoded,
                 "image_path": image_path,
                 "ocr_path": ocr_path,
