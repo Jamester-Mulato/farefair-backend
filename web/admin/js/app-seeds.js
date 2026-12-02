@@ -25,6 +25,12 @@
     reason: '',
     busy: false,
     polling: null,
+    pollTimer: null,
+    pollStartedAt: 0,
+    pollNextAt: 0,
+    pollDelay: 2000,
+    pollTimeout: 15000,
+    pollError: '',
     message: null,
     loaded: false,
   };
@@ -57,34 +63,122 @@
     return new Promise(function (resolve) { setTimeout(resolve, ms); });
   }
 
+  function elapsedText(ms) {
+    const total = Math.max(0, Math.floor(ms / 1000));
+    const minutes = Math.floor(total / 60);
+    const seconds = total % 60;
+    return minutes + ':' + (seconds < 10 ? '0' : '') + seconds;
+  }
+
+  function stopPollTimer() {
+    if (ui.pollTimer) {
+      clearInterval(ui.pollTimer);
+      ui.pollTimer = null;
+    }
+  }
+
+  function updatePollStatus() {
+    const target = document.getElementById('ord-loading-detail');
+    if (!target) return;
+    const parts = [];
+    const warning = ui.upload && ui.upload.status === 'processing'
+      ? String(ui.upload.warning || '').trim()
+      : '';
+    if (warning) parts.push(warning);
+    const elapsed = Date.now() - (ui.pollStartedAt || Date.now());
+    parts.push('elapsed ' + elapsedText(elapsed));
+    const pageMatch = warning.match(/Reading page (\d+) of (\d+)/i);
+    if (pageMatch && !ui.pollError) {
+      const page = Number(pageMatch[1]);
+      const pages = Number(pageMatch[2]);
+      if (page > 0 && pages > page) {
+        const remaining = Math.max(
+          1,
+          Math.round((elapsed / page) * (pages - page) / 1000),
+        );
+        parts.push('~' + remaining + 's left');
+      }
+    }
+    if (ui.pollError) {
+      parts.push(ui.pollError + ' retrying in ' + Math.ceil(ui.pollDelay / 1000) + 's');
+    } else if (ui.pollNextAt) {
+      const wait = Math.max(0, Math.ceil((ui.pollNextAt - Date.now()) / 1000));
+      parts.push('next check in ' + wait + 's');
+    }
+    target.textContent = parts.join(' · ');
+  }
+
   function startPoll(uploadId) {
     if (!uploadId || ui.polling === uploadId) return;
+    stopPollTimer();
     ui.polling = uploadId;
+    ui.pollStartedAt = Date.now();
+    ui.pollNextAt = 0;
+    ui.pollDelay = 2000;
+    ui.pollTimeout = 15000;
+    ui.pollError = '';
+    ui.pollTimer = setInterval(updatePollStatus, 1000);
+    updatePollStatus();
     void pollUpload(uploadId).finally(function () {
       if (ui.polling === uploadId) ui.polling = null;
+      stopPollTimer();
+      updatePollStatus();
     });
   }
 
   async function pollUpload(uploadId) {
-    for (let attempt = 0; attempt < 240; attempt += 1) {
-      await sleep(2500);
+    // The server is doing the real work in the background. Poll quickly on a
+    // fast link and back off automatically when the link or the API is slow.
+    for (let attempt = 0; attempt < 600; attempt += 1) {
+      if (ui.polling !== uploadId) return;
+      const delay = ui.pollDelay;
+      ui.pollNextAt = Date.now() + delay;
+      updatePollStatus();
+      await sleep(delay);
+      if (ui.polling !== uploadId) return;
+
+      if (navigator.onLine === false) {
+        ui.pollError = 'You are offline.';
+        ui.pollDelay = 15000;
+        updatePollStatus();
+        continue;
+      }
+
+      const started = Date.now();
       let detail;
       try {
-        detail = await Api.get(
+        detail = await Api.request(
+          'GET',
           '/v1/admin/ordinance-uploads/' + encodeURIComponent(uploadId),
+          undefined,
+          { timeoutMs: ui.pollTimeout },
         );
       } catch (error) {
-        ui.message = { kind: 'warn', text: describe(error) };
-        render();
-        return;
+        ui.pollError = error && error.status === 0
+          ? 'No connection to the API.'
+          : describe(error);
+        ui.pollDelay = Math.min(30000, Math.max(5000, Math.round(ui.pollDelay * 1.8)));
+        ui.pollTimeout = Math.min(60000, Math.max(15000, ui.pollTimeout + 5000));
+        updatePollStatus();
+        continue;
       }
+
+      const latency = Date.now() - started;
+      ui.pollError = '';
+      if (!detail || !detail.upload) {
+        ui.pollDelay = Math.min(15000, Math.max(2500, Math.round(ui.pollDelay * 1.4)));
+        updatePollStatus();
+        continue;
+      }
+
+      const previousStatus = ui.upload && ui.upload.status;
       ui.upload = {
         ...(ui.upload || {}),
         ...detail.upload,
         rows: detail.rows || [],
       };
       ui.pages = detail.upload.ocr_text || [];
-      render();
+
       if (detail.upload.status !== 'processing') {
         const status = detail.upload.status;
         const count = (detail.rows || []).length;
@@ -102,13 +196,34 @@
         render();
         return;
       }
+
+      // Stay on the same screen while the AI works. Only re-render when the
+      // upload actually changes shape; otherwise just update the live status.
+      if (previousStatus !== 'processing') render();
+      else updatePollStatus();
+      ui.pollDelay = Math.max(2000, Math.min(12000, Math.round(latency * 2 + 1500)));
+      ui.pollTimeout = Math.min(60000, Math.max(15000, Math.round(latency * 4 + 8000)));
     }
     ui.message = {
       kind: 'warn',
-      text: 'The AI is taking longer than expected. Refresh this page to check again.',
+      text: 'The AI is taking longer than expected. The server is still working; refresh this page to check again.',
     };
     render();
   }
+
+  window.addEventListener('online', function () {
+    if (!ui.polling) return;
+    ui.pollError = '';
+    ui.pollDelay = 2000;
+    updatePollStatus();
+  });
+
+  window.addEventListener('offline', function () {
+    if (!ui.polling) return;
+    ui.pollError = 'You are offline.';
+    ui.pollDelay = 15000;
+    updatePollStatus();
+  });
 
   function blocking(checks) {
     return (checks || []).filter((c) => !c.ok && c.blocking !== false);
@@ -396,7 +511,19 @@
           '<input id="ord-file" type="file" accept=".docx,.pdf"' + (ui.busy ? ' disabled' : '') + '>' +
           '<button class="btn" id="ord-upload"' + (ui.busy || !canEdit ? ' disabled' : '') + '>Upload and read</button>' +
         '</div>' +
-        (upload && upload.warning ? '<p class="muted-note">' + FF.esc(upload.warning) + '</p>' : '') +
+        (upload && upload.status === 'processing'
+          ? '<div class="ord-loading" id="ord-loading">' +
+              '<span class="ord-spinner" aria-hidden="true"></span>' +
+              '<div class="ord-loading-copy">' +
+                '<strong>Reading the document with AI</strong>' +
+                '<div class="ord-loading-detail" id="ord-loading-detail">Starting the reader…</div>' +
+                '<div class="muted-note">Typed files are usually under a minute. A scanned ordinance can take 2–4 minutes. This page updates itself; you can leave it open.</div>' +
+              '</div>' +
+            '</div>'
+          : '') +
+        (upload && upload.status !== 'processing' && upload.warning
+          ? '<p class="muted-note">' + FF.esc(upload.warning) + '</p>'
+          : '') +
         (classification ? '<p class="muted-note">AI classification: ' + FF.esc(classification) + '</p>' : '') +
         pagesHtml() +
       '</div>' +

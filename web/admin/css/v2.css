@@ -314,6 +314,47 @@ svg path[stroke="#3A5A40"], svg path[stroke="#23422A"] { stroke: var(--forest-50
 .ord-amount { border: 1px solid var(--line); border-radius: 9px; font-family: var(--mono); }
 .page-review img { border: 1px solid var(--line); }
 
+/* ---- AI reading state ------------------------------------------------ */
+.ord-loading {
+  display: flex;
+  gap: 14px;
+  align-items: flex-start;
+  padding: 16px 18px;
+  margin-top: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: linear-gradient(180deg, var(--surface-2), #f7f3e8);
+}
+.ord-spinner {
+  flex: 0 0 auto;
+  width: 22px;
+  height: 22px;
+  margin-top: 2px;
+  border: 3px solid var(--line);
+  border-top-color: var(--ok);
+  border-radius: 50%;
+  animation: ord-spin 0.85s linear infinite;
+}
+.ord-loading-copy strong {
+  display: block;
+  font-size: 14px;
+  color: var(--ink);
+}
+.ord-loading-detail {
+  margin-top: 4px;
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--ink-soft);
+  font-variant-numeric: tabular-nums;
+}
+.ord-loading-copy .muted-note { margin-top: 6px; }
+@keyframes ord-spin {
+  to { transform: rotate(360deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ord-spinner { animation-duration: 2s; }
+}
+
 /* ---- responsive ------------------------------------------------------ */
 @media (max-width: 900px) {
   .page { padding: 22px 18px 64px; }

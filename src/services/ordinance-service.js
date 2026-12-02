@@ -225,14 +225,25 @@ function normalizeModelRows(value) {
       rawDiscounted === ''
         ? null
         : Number(rawDiscounted);
+    const regularValue = Math.round(regular * 100) / 100;
+    let discountedValue = Number.isFinite(discounted)
+      ? Math.round(discounted * 100) / 100
+      : null;
+    if (discountedValue !== null) {
+      // The statutory discount is 20%. A value that is not 80% of the
+      // regular fare is almost always the table's OLD FARE column being
+      // mistaken for a discounted column, so leave it for the admin to set.
+      const expected = Math.round(regularValue * 0.8 * 100) / 100;
+      if (Math.abs(discountedValue - expected) > 0.02) {
+        discountedValue = null;
+      }
+    }
     rows.push({
       row: rows.length + 1,
       from: normalizePlace(from).slice(0, 200),
       to: normalizePlace(to).slice(0, 200),
-      regular: Math.round(regular * 100) / 100,
-      discounted: Number.isFinite(discounted)
-        ? Math.round(discounted * 100) / 100
-        : null,
+      regular: regularValue,
+      discounted: discountedValue,
       remark: String(raw.remark ?? '').slice(0, 200),
       page: Number.isFinite(Number(raw.page)) ? Number(raw.page) : null,
     });
@@ -285,6 +296,7 @@ const VISION_SYSTEM = [
   '- documentType is fare_matrix only when the page prints a fare table. Ordinance prose with no table is ordinance_text. Anything else is other.',
   '- sourceType is scanned when the page is a scan or photo; typed when it is a text rendering.',
   '- Use the current/emergency fare column, not the old fare column.',
+  '- An OLD FARE / previous fare column is not a discounted fare. Only set discounted when the table explicitly prints a discounted, student, or senior fare column.',
   '- Expand POB/POBLACION -> Poblacion, CCLTT/TERMINAL -> Land Transport Terminal, CALAMBA -> Calamba.',
   '- The unnumbered "TRICYCLE PLYING W/IN POBLACION" row is Poblacion -> Poblacion; "FROM CABADBARAN CITY LAND TRANSPORT" is Land Transport Terminal -> Poblacion. Use their emergency fares.',
   '- Keep destination labels readable (title case, spaces around slashes).',
@@ -299,7 +311,7 @@ const VISION_BATCH_PAGES = 1;
  * multimodal model; it identifies whether the document is a fare matrix at all
  * and transcribes the rows. No local OCR gate decides what the model may see.
  */
-async function extractRowsWithVision(pages) {
+async function extractRowsWithVision(pages, onProgress) {
   const usable = (pages || []).filter(
     (page) => page && (page.ocr_path || page.image),
   );
@@ -333,6 +345,16 @@ async function extractRowsWithVision(pages) {
         }
       }
       if (!images.length) continue;
+
+      if (onProgress) {
+        try {
+          await onProgress(
+            `Reading page ${offset + 1} of ${usable.length} with ${settings.model}…`,
+          );
+        } catch {
+          /* progress is best-effort */
+        }
+      }
 
       const result = await completeJson({
         // The vision gateway accepted the image payload without JSON mode or
@@ -407,7 +429,7 @@ async function extractRowsWithVision(pages) {
  * configured model is asked to transcribe the printed rows into the same
  * candidate shape. Nothing is applied: the admin reviews every amount first.
  */
-async function extractRowsWithModel(parsed) {
+async function extractRowsWithModel(parsed, onProgress) {
   const text =
     String(parsed.text ?? '').trim() ||
     (Array.isArray(parsed.ocr_pages)
@@ -433,6 +455,7 @@ async function extractRowsWithModel(parsed) {
     '- sourceType is scanned when the text came from OCR; typed when it came from a text document.',
     '- Use only rows printed in the document. Never invent a row, place, or amount.',
     '- If the table prints OLD FARE and EMERGENCY / PROVISIONAL FARE columns, use the EMERGENCY / PROVISIONAL FARE column, not OLD FARE.',
+    '- An OLD FARE / previous fare column is not a discounted fare. Only set discounted when the table explicitly prints a discounted, student, or senior fare column.',
     '- Expand the printed hub abbreviations: POB/POBLACION -> Poblacion; CCLTT/TERMINAL -> Land Transport Terminal; CALAMBA -> Calamba.',
     '- The unnumbered "TRICYCLE PLYING W/IN POBLACION" row is Poblacion -> Poblacion; "FROM CABADBARAN CITY LAND TRANSPORT" is Land Transport Terminal -> Poblacion. Use their emergency fares.',
     '- Keep destination labels readable: title case and spaces around slashes.',
@@ -450,6 +473,13 @@ async function extractRowsWithModel(parsed) {
     'Return the JSON object described in the system message.',
   ].join('\n');
 
+  if (onProgress) {
+    try {
+      await onProgress(`Reading the table with ${settings.model}…`);
+    } catch {
+      /* progress is best-effort */
+    }
+  }
   const result = await completeJson({
     settings: { ...settings, reasoningEffort: 'low' },
     system,
@@ -511,7 +541,7 @@ async function extractRowsWithModel(parsed) {
   };
 }
 
-async function processExtractorResult(parsed) {
+async function processExtractorResult(parsed, onProgress) {
   // Vision is the primary reader whenever the extractor produced page images.
   // That includes scanned PDFs that a local Tesseract already turned into
   // `pdf_ocr`; the model should see the page itself, not only the OCR text.
@@ -520,7 +550,7 @@ async function processExtractorResult(parsed) {
     : [];
   if (pageImages.length) {
     try {
-      const vision = await extractRowsWithVision(pageImages);
+      const vision = await extractRowsWithVision(pageImages, onProgress);
       if (vision) return vision;
     } catch (visionError) {
       console.warn(
@@ -579,7 +609,7 @@ async function processExtractorResult(parsed) {
   // table parser is only the fallback when the provider is unavailable or
   // returns no rows.
   let modelError = null;
-  const modelResult = await extractRowsWithModel(parsed).catch((error) => {
+  const modelResult = await extractRowsWithModel(parsed, onProgress).catch((error) => {
     modelError = error;
     return null;
   });
@@ -594,7 +624,7 @@ async function processExtractorResult(parsed) {
   return parsed;
 }
 
-async function extract(filePath) {
+async function extract(filePath, onProgress) {
   const python = pythonBinary();
   const script = path.join(backendRoot, 'tools', 'ordinance_extract.py');
   const options = {
@@ -614,9 +644,9 @@ async function extract(filePath) {
         ...options,
         env: pythonEnv(),
       });
-      return processExtractorResult(JSON.parse(retry.stdout));
+      return processExtractorResult(JSON.parse(retry.stdout), onProgress);
     }
-    return processExtractorResult(parsed);
+    return processExtractorResult(parsed, onProgress);
   } catch (error) {
     const detail = `${error?.stderr ?? ''}\n${error?.message ?? ''}`;
     if (!/pymupdf/i.test(detail)) throw error;
@@ -625,7 +655,7 @@ async function extract(filePath) {
       ...options,
       env: pythonEnv(),
     });
-    return processExtractorResult(JSON.parse(stdout));
+    return processExtractorResult(JSON.parse(stdout), onProgress);
   }
 }
 
@@ -726,7 +756,7 @@ function uploadStatusFor(parsed, rows) {
  * Extract one document without touching the database. This is the slow part:
  * a scanned page may go through vision, OCR and the text model.
  */
-async function readOrdinance(buffer, filename) {
+async function readOrdinance(buffer, filename, onProgress) {
   const extension = path.extname(filename || '').toLowerCase();
   if (extension !== '.docx' && extension !== '.pdf') {
     throw new ApiError(
@@ -741,7 +771,14 @@ async function readOrdinance(buffer, filename) {
   let parsed;
   try {
     await writeFile(filePath, buffer);
-    parsed = await extract(filePath);
+    if (onProgress) {
+      try {
+        await onProgress('Opening the document…');
+      } catch {
+        /* progress is best-effort */
+      }
+    }
+    parsed = await extract(filePath, onProgress);
   } catch (error) {
     parsed = {
       kind: 'error',
@@ -957,7 +994,20 @@ export async function processOrdinanceUpload(
   { uploadId, cityId, vehicleId, filename, buffer, actor },
 ) {
   try {
-    const read = await readOrdinance(buffer, filename);
+    const reportProgress = async (message) => {
+      try {
+        await db.query(
+          `UPDATE ordinance_uploads
+              SET warning = $2
+            WHERE id = $1 AND status = 'processing'`,
+          [uploadId, message],
+        );
+      } catch {
+        /* progress is best-effort */
+      }
+    };
+    await reportProgress('Preparing the document reader…');
+    const read = await readOrdinance(buffer, filename, reportProgress);
     const diff = read.rows.length
       ? await diffAgainstMatrix(db, { cityId, vehicleId, rows: read.rows })
       : emptyDiff();
