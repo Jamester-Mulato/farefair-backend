@@ -195,7 +195,7 @@
         '<td class="actions-col">' +
           '<button type="button" class="btn btn-outline btn-sm" data-trip-view="' + esc(trip.id) + '">View</button>' +
           (canDelete
-            ? ' <button type="button" class="btn btn-danger btn-sm" data-trip-delete="' + esc(trip.id) + '">Delete</button>'
+            ? ' <button type="button" class="btn btn-danger btn-sm" data-trip-delete="' + esc(trip.uuid || trip.id) + '">Delete</button>'
             : '') +
         '</td>' +
       '</tr>';
@@ -219,11 +219,13 @@
     FF.qsa('[data-trip-delete]', results).forEach(function (button) {
       button.addEventListener('click', function () {
         const id = button.getAttribute('data-trip-delete');
-        const trip = state.trips.filter(function (item) { return item.id === id; })[0];
+        const trip = state.trips.filter(function (item) {
+          return (item.uuid || item.id) === id;
+        })[0];
         if (!trip) return;
         FF.confirmModal({
           eyebrow: 'Delete trip',
-          title: 'Remove ' + esc(trip.reference) + '?',
+          title: 'Remove ' + esc(trip.id) + '?',
           message: 'This deletes the trip from the database. The full record and its breadcrumb trail are copied into the audit log first, so the evidence is not lost.',
           tone: 'danger',
           confirmLabel: 'Delete trip',
@@ -235,7 +237,9 @@
                 '/v1/admin/trips/' + encodeURIComponent(id),
                 { reason: 'Removed from the admin dashboard' }
               );
-              state.trips = state.trips.filter(function (item) { return item.id !== id; });
+              state.trips = state.trips.filter(function (item) {
+                return (item.uuid || item.id) !== id;
+              });
               FF.toast('Trip deleted. The audit log keeps a copy.', 'success');
               renderTrips();
             } catch (error) {
