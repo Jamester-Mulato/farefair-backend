@@ -7,7 +7,7 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdtemp, writeFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -37,12 +37,71 @@ function pythonBinary() {
   return process.platform === 'win32' ? 'python' : 'python3';
 }
 
+let pythonVendor = '';
+let pythonInstall = null;
+
+function pythonEnv() {
+  const env = { ...process.env };
+  if (pythonVendor) {
+    env.PYTHONPATH = [pythonVendor, env.PYTHONPATH]
+      .filter(Boolean)
+      .join(path.delimiter);
+  }
+  return env;
+}
+
+/**
+ * The Node runtime does not guarantee PyMuPDF. Install it into a writable
+ * temporary directory on first use, so a Render service whose build command
+ * was created before requirements.txt still gets a working PDF reader.
+ */
+async function ensurePyMuPDF(python) {
+  if (pythonVendor) return;
+  if (pythonInstall) return pythonInstall;
+  pythonInstall = (async () => {
+    const vendor = path.join(tmpdir(), 'farefair-pymupdf');
+    await mkdir(vendor, { recursive: true });
+    try {
+      await run(python, ['-m', 'pip', '--version'], { timeout: 30_000 });
+    } catch {
+      await run(python, ['-m', 'ensurepip', '--user'], {
+        timeout: 120_000,
+        maxBuffer: 10 * 1024 * 1024,
+      });
+    }
+    await run(
+      python,
+      ['-m', 'pip', 'install', '--target', vendor, '--no-cache-dir', 'pymupdf'],
+      { timeout: 240_000, maxBuffer: 10 * 1024 * 1024 },
+    );
+    pythonVendor = vendor;
+  })().finally(() => {
+    pythonInstall = null;
+  });
+  return pythonInstall;
+}
+
 async function extract(filePath) {
-  const { stdout } = await run(pythonBinary(), [
-    path.join(backendRoot, 'tools', 'ordinance_extract.py'),
-    filePath,
-  ]);
-  return JSON.parse(stdout);
+  const python = pythonBinary();
+  const script = path.join(backendRoot, 'tools', 'ordinance_extract.py');
+  const options = {
+    timeout: 120_000,
+    maxBuffer: 10 * 1024 * 1024,
+    env: pythonEnv(),
+  };
+  try {
+    const { stdout } = await run(python, [script, filePath], options);
+    return JSON.parse(stdout);
+  } catch (error) {
+    const detail = `${error?.stderr ?? ''}\n${error?.message ?? ''}`;
+    if (!/pymupdf/i.test(detail)) throw error;
+    await ensurePyMuPDF(python);
+    const { stdout } = await run(python, [script, filePath], {
+      ...options,
+      env: pythonEnv(),
+    });
+    return JSON.parse(stdout);
+  }
 }
 
 function money(value) {

@@ -244,6 +244,18 @@ def _pdf_amounts(cell):
     return values
 
 
+def _qualify_destination(destination, base):
+    """Turns a generic sub-row such as "Proper" into "Concepcion Proper"."""
+    if not base or base.lower() in destination.lower():
+        return destination
+    lowered = destination.lower()
+    if lowered == "proper":
+        return f"{base} Proper"
+    if lowered == "to terminal":
+        return f"{base} (To Terminal)"
+    return f"{destination}, {base}"
+
+
 def _pdf_table_row(raw, page_number, counter):
     """Turns one PyMuPDF table row into fare rows.
 
@@ -330,8 +342,34 @@ def _pdf_table_row(raw, page_number, counter):
 
     if not destinations:
         destinations = [origin]
-    if len(destinations) > len(regulars):
-        destinations = destinations[len(destinations) - len(regulars):]
+
+    if "Tricycle Plying" in joined and "POBLACION" in joined.upper():
+        destinations = ["Poblacion"]
+    else:
+        heading = destinations[0]
+        base = re.sub(
+            r"\s+and\s+Vice[- ]Versa.*$",
+            "",
+            heading,
+            flags=re.I,
+        ).strip()
+        if "POBLACION" in base.upper():
+            base = origin
+        if len(destinations) > len(regulars):
+            destinations = destinations[len(destinations) - len(regulars):]
+            destinations = [
+                _qualify_destination(destination, base)
+                for destination in destinations
+            ]
+        elif (
+            len(destinations) == len(regulars)
+            and len(destinations) > 1
+            and "VICE" in heading.upper()
+        ):
+            destinations = [destinations[0]] + [
+                _qualify_destination(destination, base)
+                for destination in destinations[1:]
+            ]
 
     rows = []
     for index, amount in enumerate(regulars):
