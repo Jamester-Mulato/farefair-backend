@@ -96,6 +96,42 @@ export async function createApp(db, { openapiPath } = {}) {
     }),
   );
 
+  // Deployment diagnostic for the ordinance uploader. It reports the tool
+  // that is actually on disk and whether the scanned-PDF path is present.
+  app.get(
+    '/health/ordinance',
+    asyncHandler(async (req, res) => {
+      const root = path.resolve(here, '..');
+      const toolPath = path.join(root, 'tools', 'ordinance_extract.py');
+      let tool = '';
+      try {
+        tool = await readFile(toolPath, 'utf8');
+      } catch {
+        tool = '';
+      }
+      let tesseract = '';
+      try {
+        const pkg = JSON.parse(
+          await readFile(
+            path.join(root, 'node_modules', 'tesseract.js', 'package.json'),
+            'utf8',
+          ),
+        );
+        tesseract = pkg.version || '';
+      } catch {
+        tesseract = '';
+      }
+      res.json({
+        tool: toolPath,
+        exists: tool.length > 0,
+        bytes: tool.length,
+        scanImages: tool.includes('scan_images'),
+        ocrPath: tool.includes('ocr_path'),
+        tesseract,
+      });
+    }),
+  );
+
   app.get(
     '/v1/meta',
     asyncHandler(async (req, res) => {
