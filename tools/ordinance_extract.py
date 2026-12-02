@@ -441,35 +441,12 @@ def pdf_rows(path):
 
     document = pymupdf.open(path)
     pages = len(document)
-    table_rows = []
-    counter = 0
-    for page in document:
-        try:
-            tables = page.find_tables().tables
-        except Exception:
-            tables = []
-        for table in tables:
-            try:
-                data = table.extract()
-            except Exception:
-                continue
-            for raw in data:
-                parsed = _pdf_table_row(raw, page.number + 1, counter)
-                table_rows.extend(parsed)
-                counter += len(parsed)
     text = "\n".join(page.get_text() for page in document)
-    if table_rows:
-        return {
-            "kind": "pdf_text",
-            "pages": pages,
-            "rows": table_rows,
-            "text": text[:60000],
-            "ordinance": ordinance_metadata(text),
-            "warning": "",
-        }
 
-    chars = len(text.strip())
-    if chars < 40:
+    # A scan has no text layer. Do not run table detection on it: that work
+    # would only be thrown away, and on a 512 MB host the extra page buffers
+    # are enough to kill the instance before the vision reader runs.
+    if len(text.strip()) < 40:
         ocr_pages = ocr_pdf(path)
         if any(page["text"].strip() for page in ocr_pages):
             candidates = candidate_rows(ocr_pages)
@@ -497,6 +474,33 @@ def pdf_rows(path):
                 "with the built-in OCR."
             ),
         }
+
+    table_rows = []
+    counter = 0
+    for page in document:
+        try:
+            tables = page.find_tables().tables
+        except Exception:
+            tables = []
+        for table in tables:
+            try:
+                data = table.extract()
+            except Exception:
+                continue
+            for raw in data:
+                parsed = _pdf_table_row(raw, page.number + 1, counter)
+                table_rows.extend(parsed)
+                counter += len(parsed)
+    if table_rows:
+        return {
+            "kind": "pdf_text",
+            "pages": pages,
+            "rows": table_rows,
+            "text": text[:60000],
+            "ordinance": ordinance_metadata(text),
+            "warning": "",
+        }
+
     rows = []
     for line in text.splitlines():
         match = ROW_RE.match(line.replace("\u00a0", " "))

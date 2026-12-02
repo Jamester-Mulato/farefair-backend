@@ -523,6 +523,19 @@ async function processExtractorResult(parsed) {
   }
 
   if (parsed.kind === 'scan_images') {
+    // Tesseract.js is a useful fallback on a self-hosted machine, but its
+    // WASM worker plus the page buffers can exceed a 512 MB Render instance.
+    // When a model is configured, report the failed vision read instead of
+    // risking an out-of-memory restart.
+    if (llmSettings().enabled) {
+      return {
+        kind: 'scan',
+        pages: parsed.pages,
+        rows: [],
+        warning:
+          'The AI could not read the scanned pages. Retry the upload or use a clearer scan.',
+      };
+    }
     try {
       const pages = Array.isArray(parsed.ocr_pages) ? parsed.ocr_pages : [];
       await ocrScannedPages(pages);
