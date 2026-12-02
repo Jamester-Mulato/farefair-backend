@@ -113,6 +113,22 @@ test('the three student admins sign in with scrypt-verified passwords', async ()
   lguToken = steward.body.token;
 });
 
+test('a successful sign-in returns the account security trail', async () => {
+  const session = await login('jamestermulato@csucc.eu.ph');
+  assert.equal(session.status, 200);
+  assert.ok(session.body.security);
+  assert.ok(Array.isArray(session.body.security.recent));
+  assert.ok(
+    session.body.security.recent.some((event) => event.action === 'auth.login'),
+  );
+
+  const security = await api('/v1/auth/security', {
+    token: session.body.token,
+  });
+  assert.equal(security.status, 200);
+  assert.ok(security.body.events.some((event) => event.action === 'auth.login'));
+});
+
 test('sign-in rejects wrong passwords and unknown accounts', async () => {
   assert.equal((await login('jamestermulato@csucc.eu.ph', 'wrong')).status, 401);
   const unknown = await login('nobody@farefair.local');
