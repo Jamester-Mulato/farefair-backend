@@ -1,4 +1,4 @@
 # Python helper used by the ordinance upload endpoint.
 # The Node runtime does not install these automatically; the Render build
 # command installs them into the service user's site-packages.
-pymupdf>=1.24.0
+pymupdf==2.0.0

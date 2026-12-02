@@ -71,7 +71,7 @@ async function ensurePyMuPDF(python) {
     }
     await run(
       python,
-      ['-m', 'pip', 'install', '--target', vendor, '--no-cache-dir', 'pymupdf'],
+      ['-m', 'pip', 'install', '--target', vendor, '--no-cache-dir', 'pymupdf==2.0.0'],
       { timeout: 240_000, maxBuffer: 10 * 1024 * 1024 },
     );
     pythonVendor = vendor;
@@ -79,6 +79,21 @@ async function ensurePyMuPDF(python) {
     pythonInstall = null;
   });
   return pythonInstall;
+}
+
+/**
+ * Start the PyMuPDF install while the instance boots, so the first ordinance
+ * upload usually finds the reader already in place. Fire-and-forget: the
+ * server must not wait for a Python package to become healthy.
+ */
+export async function warmOrdinanceExtractor() {
+  try {
+    await ensurePyMuPDF(pythonBinary());
+  } catch (error) {
+    console.warn(
+      `[ordinance] PyMuPDF warm-up failed: ${error?.message ?? error}`,
+    );
+  }
 }
 
 async function extract(filePath) {
@@ -91,7 +106,19 @@ async function extract(filePath) {
   };
   try {
     const { stdout } = await run(python, [script, filePath], options);
-    return JSON.parse(stdout);
+    const parsed = JSON.parse(stdout);
+    if (
+      parsed.kind === 'error' &&
+      /pymupdf/i.test(String(parsed.warning ?? ''))
+    ) {
+      await ensurePyMuPDF(python);
+      const retry = await run(python, [script, filePath], {
+        ...options,
+        env: pythonEnv(),
+      });
+      return JSON.parse(retry.stdout);
+    }
+    return parsed;
   } catch (error) {
     const detail = `${error?.stderr ?? ''}\n${error?.message ?? ''}`;
     if (!/pymupdf/i.test(detail)) throw error;

@@ -13,6 +13,7 @@ import {
 } from './db.js';
 import { seed } from './seed.js';
 import { createApp } from './app.js';
+import { warmOrdinanceExtractor } from './services/ordinance-service.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const defaultAssets = path.resolve(here, '..', '..', 'assets', 'data');
@@ -114,6 +115,11 @@ const server = app.listen(port, () => {
   );
   console.log(`[farefair-api] docs: http://localhost:${port}/docs`);
 });
+
+// Install the optional PDF reader while the instance is warm, not while an
+// admin is waiting on the first upload. A failure is logged and retried by
+// the upload path.
+void warmOrdinanceExtractor();
 
 server.on('error', async (error) => {
   if (error.code === 'EADDRINUSE') {
