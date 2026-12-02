@@ -343,11 +343,18 @@ async function extractRowsWithVision(pages) {
         images,
       });
       const value = result.value || {};
-      if (value.documentType) documentType = String(value.documentType);
-      if (value.sourceType) sourceType = String(value.sourceType);
-      if (value.ordinanceNumber) ordinanceNumber = String(value.ordinanceNumber);
-      if (value.title) title = String(value.title);
-      if (value.note) note = String(value.note);
+      // Keep the first title and number the model finds. The last page of an
+      // ordinance is usually the signature/approval page, and letting it win
+      // used to replace the real title with "Signature and approval page".
+      if (!documentType && value.documentType) {
+        documentType = String(value.documentType);
+      }
+      if (!sourceType && value.sourceType) sourceType = String(value.sourceType);
+      if (!ordinanceNumber && value.ordinanceNumber) {
+        ordinanceNumber = String(value.ordinanceNumber);
+      }
+      if (!title && value.title) title = String(value.title);
+      if (!note && value.note) note = String(value.note);
       collected.push(...normalizeModelRows(value.rows));
     } catch (error) {
       lastError = error;

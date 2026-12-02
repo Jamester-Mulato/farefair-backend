@@ -194,7 +194,9 @@ def ocr_pdf(path):
             del pixmap
 
         # A lighter page for the vision model and the built-in JavaScript OCR.
-        ocr_pixmap = page.get_pixmap(dpi=120)
+        # 150 dpi is the point where barangay names stay readable; the old
+        # 400-dpi page was what pushed Render over its memory limit.
+        ocr_pixmap = page.get_pixmap(dpi=150)
         ocr_path = os.path.join(folder, f"ocr-{index + 1}.png")
         ocr_pixmap.save(ocr_path)
         if not width:
