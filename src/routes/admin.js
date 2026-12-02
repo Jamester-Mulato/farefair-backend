@@ -537,7 +537,10 @@ export function adminRoutes(db) {
     asyncHandler(async (req, res) => {
       const { cityId } = req.params;
       const input = parseBody(
-        z.object({ vehicleId: z.string().min(1).max(60) }),
+        z.object({
+          vehicleId: z.string().min(1).max(60),
+          audience: z.enum(['commuter', 'lgu']).default('commuter'),
+        }),
         req,
       );
       if (!canEditFares(req.admin, cityId)) {
@@ -546,6 +549,7 @@ export function adminRoutes(db) {
       const result = await validateSeed(db, {
         cityId,
         vehicleId: input.vehicleId,
+        audience: input.audience,
       });
       res.json({ ok: result.ok, checks: result.checks });
     }),
@@ -559,6 +563,7 @@ export function adminRoutes(db) {
       const input = parseBody(
         z.object({
           vehicleId: z.string().min(1).max(60),
+          audience: z.enum(['commuter', 'lgu']).default('commuter'),
           reason: seedReason,
         }),
         req,
@@ -569,6 +574,7 @@ export function adminRoutes(db) {
       const result = await compileSeed(db, {
         cityId,
         vehicleId: input.vehicleId,
+        audience: input.audience,
         actor: req.admin,
         reason: input.reason,
       });

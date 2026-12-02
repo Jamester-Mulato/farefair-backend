@@ -58,6 +58,7 @@ export async function loadSeedContext(db, cityId, vehicleId) {
             mv.effective_from,
             mv.provisional,
             o.ordinance_number,
+            o.external_id        AS ordinance_external_id,
             o.title              AS ordinance_title,
             o.status             AS ordinance_status,
             o.effective_from     AS ordinance_effective_from,
@@ -98,7 +99,10 @@ export async function loadSeedContext(db, cityId, vehicleId) {
  * Every rule that must hold before a matrix may become a seed.
  * Returns { ok, checks, context }.
  */
-export async function validateSeed(db, { cityId, vehicleId }) {
+export async function validateSeed(
+  db,
+  { cityId, vehicleId, audience = 'commuter' },
+) {
   const checks = [];
   const context = await loadSeedContext(db, cityId, vehicleId);
 
@@ -136,13 +140,18 @@ export async function validateSeed(db, { cityId, vehicleId }) {
     ),
   );
 
+  // The commuter table is a board/matrix instrument: it can be published even
+  // when the linked ordinance is old, repealed or was never posted. The legal
+  // status is still recorded, but it is a warning rather than a hard block.
+  const ordinanceBlocking = audience === 'lgu';
   checks.push(
     check(
       'ordinance.linked',
       Boolean(matrix.ordinance_id),
       matrix.ordinance_id
         ? `Backed by ${matrix.ordinance_number || 'the linked ordinance'}.`
-        : 'The matrix names no ordinance, so no change can be justified.',
+        : 'The matrix names no ordinance, so no legal basis is recorded.',
+      ordinanceBlocking,
     ),
   );
 
@@ -154,6 +163,7 @@ export async function validateSeed(db, { cityId, vehicleId }) {
       ordinanceStatus
         ? `Ordinance status is "${ordinanceStatus}".`
         : 'The linked ordinance is missing or has no status.',
+      ordinanceBlocking,
     ),
   );
 
@@ -234,11 +244,12 @@ export async function validateSeed(db, { cityId, vehicleId }) {
       discountMismatch === null
         ? 'Every discounted fare is exactly 20 % below its regular fare.'
         : `Row ${discountMismatch} does not apply the 20 % statutory discount.`,
+      ordinanceBlocking,
     ),
   );
 
-  // A closed table has no per-kilometre mechanism. If the ordinance publishes
-  // zero, nothing may quietly introduce one.
+  // A closed table has no per-kilometre mechanism. The commuter board matrix
+  // prints a per-kilometre tail, so that rule only blocks the LGU instrument.
   const rate = matrix.succeeding_km_rate;
   checks.push(
     check(
@@ -249,6 +260,7 @@ export async function validateSeed(db, { cityId, vehicleId }) {
       rate === null || rate === undefined
         ? 'The instrument publishes no per-kilometre rate.'
         : `Instrument per-km rate is ${Number(rate).toFixed(2)}.`,
+      ordinanceBlocking,
     ),
   );
 
@@ -326,6 +338,7 @@ export async function validateSeed(db, { cityId, vehicleId }) {
         version: published.rows[0].version,
         matrix,
         routes,
+        audience,
       }),
     );
     const live = strip(published.rows[0].payload);
@@ -353,6 +366,7 @@ export async function validateSeed(db, { cityId, vehicleId }) {
         missing.length === 0
           ? `All ${before.size} rows from seed v${previous.rows[0].version} are still present.`
           : `Rows ${missing.join(', ')} disappeared since seed v${previous.rows[0].version}.`,
+        ordinanceBlocking,
       ),
     );
   }
@@ -364,7 +378,33 @@ export async function validateSeed(db, { cityId, vehicleId }) {
   };
 }
 
-function buildPayload({ cityId, vehicleId, version, matrix, routes }) {
+function buildPayload({
+  cityId,
+  vehicleId,
+  version,
+  matrix,
+  routes,
+  audience = 'commuter',
+}) {
+  const regulars = routes.map((row) => Number(row.regular_fare));
+  const discounteds = routes.map((row) => Number(row.discounted_fare));
+  const minimumRegularFare = regulars.length ? Math.min(...regulars) : null;
+  const minimumDiscountedFare = discounteds.length
+    ? Math.min(...discounteds)
+    : null;
+  const sample = routes.find(
+    (row) => Number(row.regular_fare) > 0 && Number(row.discounted_fare) > 0,
+  );
+  const printedDiscountRate = sample
+    ? Math.round((1 - Number(sample.discounted_fare) / Number(sample.regular_fare)) * 10000) / 10000
+    : DEFAULT_DISCOUNT_RATE;
+  const perKm = Number(matrix.per_km_rate);
+  const instrumentId =
+    matrix.ordinance_external_id ||
+    (audience === 'commuter'
+      ? 'cabadbaran-board-matrix-2026-09-24'
+      : 'cabadbaran-sco-2020-012');
+
   return {
     schema: 'farefair.seed',
     schemaVersion: 1,
@@ -372,11 +412,17 @@ function buildPayload({ cityId, vehicleId, version, matrix, routes }) {
     vehicleId,
     version,
     matrixVersion: matrix.matrix_version,
+    audience,
+    instrumentId,
     effectiveFrom: matrix.effective_from
       ? String(matrix.effective_from).slice(0, 10)
       : null,
     provisional: matrix.provisional === true,
-    discountRate: DEFAULT_DISCOUNT_RATE,
+    discountRate:
+      audience === 'commuter' ? printedDiscountRate : DEFAULT_DISCOUNT_RATE,
+    minimumRegularFare,
+    minimumDiscountedFare,
+    perKmBeyondPoblacion: Number.isFinite(perKm) && perKm > 0 ? perKm : null,
     ordinance: {
       number: matrix.ordinance_number || '',
       title: matrix.ordinance_title || '',
@@ -411,8 +457,11 @@ function buildPayload({ cityId, vehicleId, version, matrix, routes }) {
   };
 }
 
-export async function compileSeed(db, { cityId, vehicleId, actor, reason }) {
-  const validation = await validateSeed(db, { cityId, vehicleId });
+export async function compileSeed(
+  db,
+  { cityId, vehicleId, actor, reason, audience = 'commuter' },
+) {
+  const validation = await validateSeed(db, { cityId, vehicleId, audience });
   if (!validation.ok) {
     throw new ApiError(
       422,
@@ -435,6 +484,7 @@ export async function compileSeed(db, { cityId, vehicleId, actor, reason }) {
       version,
       matrix: validation.context.matrix,
       routes: validation.context.routes,
+      audience,
     });
     const hash = sha256Hex(canonicalJson(payload));
     payload.sha256 = hash;

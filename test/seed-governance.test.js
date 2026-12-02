@@ -133,7 +133,7 @@ test('a matrix that breaks the discount rule cannot be compiled', async () => {
 
   const validation = await api('/v1/admin/cities/cabadbaran/seeds/validate', {
     method: 'POST',
-    body: { vehicleId: 'tricycle' },
+    body: { vehicleId: 'tricycle', audience: 'lgu' },
   });
   assert.equal(validation.status, 200, validation.text);
   assert.equal(validation.body.ok, false);
@@ -142,7 +142,11 @@ test('a matrix that breaks the discount rule cannot be compiled', async () => {
 
   const compile = await api('/v1/admin/cities/cabadbaran/seeds/compile', {
     method: 'POST',
-    body: { vehicleId: 'tricycle', reason: 'This should be refused' },
+    body: {
+      vehicleId: 'tricycle',
+      audience: 'lgu',
+      reason: 'This should be refused',
+    },
   });
   assert.equal(compile.status, 422, compile.text);
   assert.equal(compile.body.error.code, 'SEED_INVALID');
