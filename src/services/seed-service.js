@@ -642,26 +642,259 @@ export async function publishSeed(db, { seedId, actor, reason }) {
   });
 }
 
+/**
+ * Rolling back publishes the older ordinance's payload as a new version.
+ *
+ * Reusing the old artifact's version number is invisible to a client that has
+ * already seen a newer seed: the sync gate only accepts `version > local`.
+ * A new version keeps that gate intact and makes the rollback reach the app.
+ * The active matrix is restored from the payload so the admin view and the
+ * app tell the same story.
+ */
 export async function rollbackSeed(db, { seedId, actor, reason }) {
   return db.transaction(async (tx) => {
-    const artifact = await requireArtifact(tx, seedId);
-    if (artifact.status === 'published') {
+    const target = await requireArtifact(tx, seedId);
+    if (target.status === 'published') {
       throw new ApiError(
         409,
         'ALREADY_PUBLISHED',
         'That seed is already the published one.',
       );
     }
-    if (artifact.status === 'draft') {
+    if (target.status === 'draft') {
       throw new ApiError(
         409,
         'NEVER_PUBLISHED',
         'Only a seed that was published before can be rolled back to.',
       );
     }
-    const previousId = await repointPublished(tx, artifact, actor, reason, 'rollback');
-    return { artifact: { ...artifact, status: 'published' }, previousArtifactId: previousId };
+    if (target.status === 'revoked') {
+      throw new ApiError(
+        409,
+        'SEED_REVOKED',
+        'A revoked seed cannot be rolled back to.',
+      );
+    }
+
+    const current = await tx.query(
+      `SELECT id, version FROM seed_artifacts
+        WHERE city_id = $1 AND vehicle_type_id = $2 AND status = 'published'
+        LIMIT 1`,
+      [target.city_id, target.vehicle_type_id],
+    );
+    const previousId = current.rows.length ? current.rows[0].id : null;
+
+    const next = await tx.query(
+      `SELECT COALESCE(MAX(version), 0) + 1 AS version
+         FROM seed_artifacts
+        WHERE city_id = $1 AND vehicle_type_id = $2`,
+      [target.city_id, target.vehicle_type_id],
+    );
+    const version = Number(next.rows[0].version);
+
+    const payload = clonePayloadForVersion(target.payload, version);
+    const hash = sha256Hex(canonicalJson(payload));
+    payload.sha256 = hash;
+
+    const context = await loadSeedContext(
+      tx,
+      target.city_id,
+      target.vehicle_type_id,
+    );
+    const matrixVersionId =
+      context?.matrix?.matrix_id ?? target.matrix_version_id ?? null;
+    const ordinanceId =
+      context?.matrix?.ordinance_id ?? target.ordinance_id ?? null;
+    if (context?.matrix?.matrix_version != null) {
+      payload.matrixVersion = context.matrix.matrix_version;
+    }
+
+    // Free the partial unique index before inserting the new published row.
+    if (previousId) {
+      await tx.query(
+        `UPDATE seed_artifacts SET status = 'superseded' WHERE id = $1`,
+        [previousId],
+      );
+    }
+
+    const inserted = await tx.query(
+      `INSERT INTO seed_artifacts
+         (city_id, vehicle_type_id, matrix_version_id, ordinance_id, version,
+          status, sha256, payload, validation, created_by, published_at)
+       VALUES ($1,$2,$3,$4,$5,'published',$6,$7::jsonb,$8::jsonb,$9,now())
+       RETURNING id, city_id, vehicle_type_id, version, status, sha256,
+                 matrix_version_id, ordinance_id, created_at, published_at,
+                 validation`,
+      [
+        target.city_id,
+        target.vehicle_type_id,
+        matrixVersionId,
+        ordinanceId,
+        version,
+        hash,
+        JSON.stringify(payload),
+        JSON.stringify(target.validation ?? []),
+        actor?.id ?? null,
+      ],
+    );
+    const artifact = inserted.rows[0];
+
+    await tx.query(
+      `INSERT INTO seed_events
+         (artifact_id, action, previous_artifact_id, actor_id, actor_name, reason)
+       VALUES ($1, 'rollback', $2, $3, $4, $5)`,
+      [
+        artifact.id,
+        previousId,
+        actor?.id ?? null,
+        actor?.displayName ?? 'System',
+        reason,
+      ],
+    );
+
+    await recordAudit(tx, {
+      actorId: actor?.id,
+      actorName: actor?.displayName,
+      role: actor?.role,
+      action: 'seed.rollback',
+      entityType: 'seed_artifact',
+      entityId: artifact.id,
+      cityId: target.city_id,
+      reason,
+      before: previousId ? { publishedArtifactId: previousId } : null,
+      after: {
+        publishedArtifactId: artifact.id,
+        version,
+        sha256: hash,
+        rolledBackToArtifactId: target.id,
+        rolledBackToVersion: target.version,
+      },
+      detail: {
+        summary:
+          `Rolled ${target.city_id}/${target.vehicle_type_id} back to the ` +
+          `ordinance from seed v${target.version} as new seed v${version}.`,
+      },
+    });
+
+    await restoreMatrixFromPayload(
+      tx,
+      target.city_id,
+      target.vehicle_type_id,
+      payload,
+    );
+
+    return {
+      artifact,
+      previousArtifactId: previousId,
+      rolledBackTo: {
+        id: target.id,
+        version: target.version,
+        ordinance: payload.ordinance ?? null,
+      },
+    };
   });
+}
+
+function clonePayloadForVersion(payload, version) {
+  const clone = JSON.parse(JSON.stringify(payload ?? {}));
+  clone.version = version;
+  clone.generatedAt = new Date().toISOString();
+  delete clone.sha256;
+  return clone;
+}
+
+/**
+ * Make the active matrix match the rolled-back seed. The app reads the seed
+ * payload, but the admin review and the next compile read these rows.
+ */
+async function restoreMatrixFromPayload(tx, cityId, vehicleId, payload) {
+  const context = await loadSeedContext(tx, cityId, vehicleId);
+  if (!context) return null;
+  const matrixId = context.matrix.matrix_id;
+
+  await tx.query(
+    `DELETE FROM fare_matrix_routes
+      WHERE matrix_version_id = $1 AND vehicle_type_id = $2`,
+    [matrixId, vehicleId],
+  );
+
+  for (const route of payload.routes ?? []) {
+    const regular = money(route.regular) ?? 0;
+    const discounted =
+      money(route.discounted) ?? Math.round(regular * 80) / 100;
+    await tx.query(
+      `INSERT INTO fare_matrix_routes
+         (matrix_version_id, vehicle_type_id, row_number, from_label, to_label,
+          via, regular_fare, discounted_fare, remark, bidirectional)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+      [
+        matrixId,
+        vehicleId,
+        Number(route.row),
+        String(route.from ?? ''),
+        String(route.to ?? ''),
+        String(route.via ?? ''),
+        regular,
+        discounted,
+        String(route.remark ?? ''),
+        route.bidirectional !== false,
+      ],
+    );
+  }
+
+  const vehicle = payload.vehicle ?? {};
+  await tx.query(
+    `UPDATE fare_matrix_entries
+        SET base_fare = COALESCE($3, base_fare),
+            base_distance_km = COALESCE($4, base_distance_km),
+            per_km_rate = COALESCE($5, per_km_rate),
+            min_fare = COALESCE($6, min_fare),
+            max_customary = COALESCE($7, max_customary),
+            typical_capacity = COALESCE($8, typical_capacity),
+            regulation_matrix = COALESCE(NULLIF($9, ''), regulation_matrix)
+      WHERE matrix_version_id = $1 AND vehicle_type_id = $2`,
+    [
+      matrixId,
+      vehicleId,
+      money(vehicle.baseFare),
+      money(vehicle.baseDistanceKm),
+      money(vehicle.perKmRate),
+      money(vehicle.minFare),
+      money(vehicle.maxCustomary),
+      vehicle.typicalCapacity ?? null,
+      vehicle.regulationMatrix || '',
+    ],
+  );
+
+  const ordinance = payload.ordinance ?? {};
+  const number = String(ordinance.number ?? '').trim();
+  if (context.matrix.ordinance_id && number) {
+    const externalId = number
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '');
+    await tx.query(
+      `UPDATE ordinances
+          SET ordinance_number = $2,
+              title = COALESCE(NULLIF($3, ''), title),
+              external_id = $4,
+              base_fare = COALESCE($5, base_fare),
+              succeeding_km_rate = COALESCE($6, succeeding_km_rate),
+              discount_terms = COALESCE(NULLIF($7, ''), discount_terms)
+        WHERE id = $1`,
+      [
+        context.matrix.ordinance_id,
+        number,
+        ordinance.title || '',
+        externalId,
+        money(ordinance.baseFare),
+        money(ordinance.succeedingKmRate),
+        ordinance.discountTerms || '',
+      ],
+    );
+  }
+
+  return matrixId;
 }
 
 export async function listSeeds(db, { cityId, vehicleId }) {

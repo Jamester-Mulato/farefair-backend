@@ -666,7 +666,7 @@
 
     return '<div class="card step-card" style="margin-top:16px">' +
       '<div class="card-head"><div><h3><span class="step-no">4</span> Publish</h3>' +
-        '<p>Published seeds reach the app on its next sync. Rolling back republishes an older one.</p></div></div>' +
+        '<p>Published seeds reach the app immediately. Rolling back publishes the older ordinance as a new live version.</p></div></div>' +
       '<div class="card-body">' +
         '<label class="field"><span>Reason for the change (required)</span>' +
           '<input id="seed-reason" type="text" maxlength="500" value="' + FF.esc(ui.reason) +
@@ -919,8 +919,16 @@
     ui.busy = true;
     render();
     try {
-      await Api.post(`/v1/admin/seeds/${encodeURIComponent(seedId)}/rollback`, { reason });
-      ui.message = { kind: 'success', text: 'Rolled back. The older seed is live again.' };
+      const result = await Api.post(
+        `/v1/admin/seeds/${encodeURIComponent(seedId)}/rollback`,
+        { reason },
+      );
+      const from = result && result.rolledBackTo ? result.rolledBackTo.version : '?';
+      const to = result && result.artifact ? result.artifact.version : '?';
+      ui.message = {
+        kind: 'success',
+        text: `Rolled back to seed v${from} and published it as live seed v${to}.`,
+      };
       await load();
     } catch (error) {
       ui.message = { kind: 'warn', text: describe(error) };

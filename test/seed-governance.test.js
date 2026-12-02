@@ -163,44 +163,6 @@ test('a matrix that breaks the discount rule cannot be compiled', async () => {
   assert.equal(restore.status, 200, restore.text);
 });
 
-test('rollback republishes an older artifact and keeps both', async () => {
-  const second = await api('/v1/admin/cities/cabadbaran/seeds/compile', {
-    method: 'POST',
-    body: { vehicleId: 'tricycle', reason: 'Second seed after the restore' },
-  });
-  assert.equal(second.status, 201, second.text);
-  assert.equal(second.body.artifact.version, 2);
-
-  const publishSecond = await api(
-    `/v1/admin/seeds/${second.body.artifact.id}/publish`,
-    { method: 'POST', body: { reason: 'Publish the second seed' } },
-  );
-  assert.equal(publishSecond.status, 200, publishSecond.text);
-
-  const list = await api('/v1/admin/cities/cabadbaran/seeds?vehicleId=tricycle');
-  const first = list.body.artifacts.find((row) => row.version === 1);
-  assert.equal(first.status, 'superseded');
-
-  const rollback = await api(`/v1/admin/seeds/${first.id}/rollback`, {
-    method: 'POST',
-    body: { reason: 'Second seed was wrong; return to the first' },
-  });
-  assert.equal(rollback.status, 200, rollback.text);
-
-  const after = await api('/v1/admin/cities/cabadbaran/seeds?vehicleId=tricycle');
-  const published = after.body.artifacts.filter((row) => row.status === 'published');
-  assert.equal(published.length, 1);
-  assert.equal(published[0].version, 1);
-  assert.ok(after.body.artifacts.some((row) => row.version === 2));
-
-  const events = await db.query(
-    `SELECT action, reason FROM seed_events
-      WHERE action = 'rollback' ORDER BY occurred_at DESC LIMIT 1`,
-  );
-  assert.equal(events.rows[0].action, 'rollback');
-  assert.match(events.rows[0].reason, /return to the first/);
-});
-
 test('the audit log is append-only', async () => {
   await assert.rejects(
     db.query(`UPDATE audit_events SET reason = 'tampered'`),
@@ -280,6 +242,31 @@ test('sync accepts a trip once and ignores the retry', async () => {
   assert.equal(stored.rows[0].points, 3);
 });
 
+test('health reports the published seed version for instant app updates', async () => {
+  const compiled = await api('/v1/admin/cities/cabadbaran/seeds/compile', {
+    method: 'POST',
+    body: {
+      vehicleId: 'tricycle',
+      reason: 'Health seed version test',
+    },
+  });
+  assert.equal(compiled.status, 201, compiled.text);
+  const published = await api(
+    `/v1/admin/seeds/${compiled.body.artifact.id}/publish`,
+    {
+      method: 'POST',
+      body: { reason: 'Health seed version test' },
+    },
+  );
+  assert.equal(published.status, 200, published.text);
+
+  const health = await api(
+    '/health?cityId=cabadbaran&vehicleId=tricycle',
+  );
+  assert.equal(health.status, 200, health.text);
+  assert.equal(health.body.seedVersion, compiled.body.artifact.version);
+});
+
 test('the two-person rule blocks self-approval when enabled', async () => {
   const compiled = await api('/v1/admin/cities/cabadbaran/seeds/compile', {
     method: 'POST',
@@ -354,31 +341,6 @@ test('an uploaded ordinance is parsed, diffed and applied in one action', async 
   assert.match(audit.rows[0].reason, /uploaded ordinance/);
 });
 
-test('health reports the published seed version for instant app updates', async () => {
-  const compiled = await api('/v1/admin/cities/cabadbaran/seeds/compile', {
-    method: 'POST',
-    body: {
-      vehicleId: 'tricycle',
-      reason: 'Health seed version test',
-    },
-  });
-  assert.equal(compiled.status, 201, compiled.text);
-  const published = await api(
-    `/v1/admin/seeds/${compiled.body.artifact.id}/publish`,
-    {
-      method: 'POST',
-      body: { reason: 'Health seed version test' },
-    },
-  );
-  assert.equal(published.status, 200, published.text);
-
-  const health = await api(
-    '/health?cityId=cabadbaran&vehicleId=tricycle',
-  );
-  assert.equal(health.status, 200, health.text);
-  assert.equal(health.body.seedVersion, compiled.body.artifact.version);
-});
-
 test('an upload can be queued for background AI reading', async () => {
   const { readFile } = await import('node:fs/promises');
   const docx = await readFile(
@@ -440,3 +402,47 @@ test('a scanned ordinance is reported as a scan, not guessed at', async () => {
 
 
 
+
+test('rollback publishes the older payload as a new live version', async () => {
+  const before = await api('/v1/admin/cities/cabadbaran/seeds?vehicleId=tricycle');
+  const first = before.body.artifacts.find((row) => row.version === 1);
+  assert.ok(first, 'the first compiled seed exists');
+  assert.equal(first.status, 'superseded');
+  const maxVersion = Math.max(
+    ...before.body.artifacts.map((row) => Number(row.version)),
+  );
+
+  const rollback = await api(`/v1/admin/seeds/${first.id}/rollback`, {
+    method: 'POST',
+    body: { reason: 'Return to the first ordinance' },
+  });
+  assert.equal(rollback.status, 200, rollback.text);
+  assert.equal(rollback.body.rolledBackTo.version, 1);
+  assert.equal(rollback.body.artifact.version, maxVersion + 1);
+
+  const after = await api('/v1/admin/cities/cabadbaran/seeds?vehicleId=tricycle');
+  const published = after.body.artifacts.filter((row) => row.status === 'published');
+  assert.equal(published.length, 1);
+  assert.equal(published[0].version, maxVersion + 1);
+  assert.equal(
+    after.body.artifacts.find((row) => row.version === 1).status,
+    'superseded',
+  );
+
+  const events = await db.query(
+    `SELECT action, reason FROM seed_events
+      WHERE action = 'rollback' ORDER BY occurred_at DESC LIMIT 1`,
+  );
+  assert.equal(events.rows[0].action, 'rollback');
+  assert.match(events.rows[0].reason, /Return to the first/);
+
+  const validated = await api('/v1/admin/cities/cabadbaran/seeds/validate', {
+    method: 'POST',
+    body: { vehicleId: 'tricycle' },
+  });
+  assert.equal(validated.status, 200, validated.text);
+  const discount = validated.body.checks.find(
+    (row) => row.code === 'discount.statutory',
+  );
+  assert.equal(discount.ok, true, JSON.stringify(discount));
+});
