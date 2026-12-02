@@ -147,6 +147,11 @@ def ocr_pdf(path):
         pixmap = page.get_pixmap(dpi=400)
         image_path = os.path.join(folder, f"page-{index + 1}.png")
         pixmap.save(image_path)
+        # A lighter page for the built-in JavaScript OCR used on hosts where
+        # the Tesseract binary is not installed.
+        ocr_pixmap = page.get_pixmap(dpi=200)
+        ocr_path = os.path.join(folder, f"ocr-{index + 1}.png")
+        ocr_pixmap.save(ocr_path)
         text = ""
         if binary:
             result = subprocess.run(
@@ -171,6 +176,8 @@ def ocr_pdf(path):
                 "width": pixmap.width,
                 "height": pixmap.height,
                 "image": encoded,
+                "image_path": image_path,
+                "ocr_path": ocr_path,
             }
         )
     return pages
@@ -207,17 +214,17 @@ def ordinance_metadata(text):
     """Reads the ordinance number and title from the first page text."""
     normalized = re.sub(r"\s+", " ", text or "")
     number_match = re.search(
-        r"CITY\s+ORDINANCE\s+NO\.?\s*([0-9][0-9-]*)",
+        r"(SPECIAL\s+)?CITY\s+ORDINANCE\s+NO\.?\s*([0-9][0-9-]*)",
         normalized,
         re.I,
     )
-    number = (
-        f"City Ordinance No. {number_match.group(1)}"
-        if number_match
-        else ""
-    )
+    if number_match:
+        prefix = "Special City Ordinance No. " if number_match.group(1) else "City Ordinance No. "
+        number = f"{prefix}{number_match.group(2)}"
+    else:
+        number = ""
     title_match = re.search(
-        r"(AN\s+ORDINANCE\s+.*?)(?:Whereas|BE IT ORDAINED)",
+        r"((?:AN\s+ORDINANCE|PRESCRIBING|ESTABLISHING)\s+.*?)(?:Whereas|WHEREAS|BE IT ORDAINED)",
         normalized,
         re.I,
     )
@@ -423,29 +430,30 @@ def pdf_rows(path):
 
     chars = len(text.strip())
     if chars < 40:
-        if find_tesseract():
-            ocr_pages = ocr_pdf(path)
-            if any(page["text"] for page in ocr_pages):
-                candidates = candidate_rows(ocr_pages)
-                return {
-                    "kind": "pdf_ocr",
-                    "pages": pages,
-                    "rows": candidates,
-                    "ocr_pages": ocr_pages,
-                    "ocr_chars": sum(len(page["text"]) for page in ocr_pages),
-                    "warning": (
-                        f"OCR read {len(candidates)} row candidate(s) from "
-                        f"{pages} scanned page(s). Confirm the amounts against "
-                        "the page images before applying."
-                    ),
-                }
+        ocr_pages = ocr_pdf(path)
+        if any(page["text"].strip() for page in ocr_pages):
+            candidates = candidate_rows(ocr_pages)
+            ocr_text = "\n".join(page["text"] for page in ocr_pages)
+            return {
+                "kind": "pdf_ocr",
+                "pages": pages,
+                "rows": candidates,
+                "ocr_pages": ocr_pages,
+                "ocr_chars": sum(len(page["text"]) for page in ocr_pages),
+                "ordinance": ordinance_metadata(ocr_text),
+                "warning": (
+                    f"OCR read {len(candidates)} row candidate(s) from "
+                    f"{pages} scanned page(s). Confirm the amounts against "
+                    "the page images before applying."
+                ),
+            }
         return {
-            "kind": "scan",
+            "kind": "scan_images",
             "pages": pages,
-            "rows": [],
+            "ocr_pages": ocr_pages,
             "warning": (
-                "This PDF has no text layer: it is a scan. Install Tesseract or "
-                "upload the typed document."
+                "This PDF is a scan. The server will read the page images "
+                "with the built-in OCR."
             ),
         }
     rows = []

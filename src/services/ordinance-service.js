@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { createWorker } from 'tesseract.js';
 
 import { ApiError } from '../lib/errors.js';
 import { recordAudit } from '../lib/auth.js';
@@ -96,6 +97,113 @@ export async function warmOrdinanceExtractor() {
   }
 }
 
+const OCR_ROW_RE =
+  /^(POB|CCLTT|POS|POBLACION|TERMINAL)\s*\|?\s*(.+?)\s+(\d{1,3}(?:[.,]\d{2})?)\s+(\d{1,3}(?:[.,]\d{2})?)$/i;
+
+function ocrMoney(value) {
+  const number = Number(String(value ?? '').replace(',', '.'));
+  return Number.isFinite(number) ? Math.round(number * 100) / 100 : null;
+}
+
+function parseOcrRows(pages) {
+  const rows = [];
+  for (const page of pages) {
+    for (const raw of String(page.text ?? '').split(/\r?\n/)) {
+      const match = raw.trim().match(OCR_ROW_RE);
+      if (!match) continue;
+      const destination = match[2].replace(/^\|+|\|+$/g, '').trim();
+      if (!destination || /DESTINATION/i.test(destination)) continue;
+      rows.push({
+        row: rows.length + 1,
+        from: match[1].toUpperCase(),
+        to: destination,
+        regular: ocrMoney(match[3]),
+        discounted: ocrMoney(match[4]),
+        remark: '',
+        page: page.page,
+      });
+    }
+  }
+  return rows;
+}
+
+function ocrOrdinanceMetadata(pages) {
+  const text = pages
+    .map((page) => String(page.text ?? ''))
+    .join('\n')
+    .replace(/\s+/g, ' ');
+  const numberMatch = text.match(
+    /(SPECIAL\s+)?CITY\s+ORDINANCE\s+NO\.?\s*([0-9][0-9-]*)/i,
+  );
+  const number = numberMatch
+    ? `${numberMatch[1] ? 'Special City Ordinance No. ' : 'City Ordinance No. '}${numberMatch[2]}`
+    : '';
+  const titleMatch = text.match(
+    /((?:AN\s+ORDINANCE|PRESCRIBING|ESTABLISHING)\s+.*?)(?:Whereas|WHEREAS|BE IT ORDAINED)/i,
+  );
+  return {
+    number,
+    title: titleMatch ? titleMatch[1].trim() : '',
+  };
+}
+
+async function ocrScannedPages(pages) {
+  const langPath = path.join(
+    backendRoot,
+    'node_modules',
+    '@tesseract.js-data',
+    'eng',
+    '4.0.0_best_int',
+  );
+  const cachePath = path.join(tmpdir(), 'farefair-tesseract');
+  await mkdir(cachePath, { recursive: true });
+  const worker = await createWorker('eng', 1, {
+    langPath,
+    gzip: true,
+    cachePath,
+  });
+  try {
+    for (const page of pages) {
+      if (!page.ocr_path) continue;
+      const result = await worker.recognize(page.ocr_path);
+      page.text = result?.data?.text ?? '';
+    }
+  } finally {
+    await worker.terminate();
+  }
+  return pages;
+}
+
+async function processExtractorResult(parsed) {
+  if (parsed.kind !== 'scan_images') return parsed;
+  try {
+    const pages = Array.isArray(parsed.ocr_pages) ? parsed.ocr_pages : [];
+    await ocrScannedPages(pages);
+    const rows = parseOcrRows(pages);
+    return {
+      kind: 'pdf_ocr',
+      pages: parsed.pages,
+      rows,
+      ocr_pages: pages,
+      ocr_chars: pages.reduce(
+        (total, page) => total + String(page.text ?? '').length,
+        0,
+      ),
+      ordinance: ocrOrdinanceMetadata(pages),
+      warning: rows.length
+        ? `OCR read ${rows.length} row candidate(s) from ${pages.length} scanned page(s). Confirm the amounts against the page images before applying.`
+        : 'OCR read the scanned pages but found no fare rows. Check the page images and enter the rows manually.',
+    };
+  } catch (error) {
+    return {
+      kind: 'scan',
+      pages: parsed.pages,
+      rows: [],
+      warning: `OCR failed: ${error?.message ?? error}`,
+    };
+  }
+}
+
 async function extract(filePath) {
   const python = pythonBinary();
   const script = path.join(backendRoot, 'tools', 'ordinance_extract.py');
@@ -116,9 +224,9 @@ async function extract(filePath) {
         ...options,
         env: pythonEnv(),
       });
-      return JSON.parse(retry.stdout);
+      return processExtractorResult(JSON.parse(retry.stdout));
     }
-    return parsed;
+    return processExtractorResult(parsed);
   } catch (error) {
     const detail = `${error?.stderr ?? ''}\n${error?.message ?? ''}`;
     if (!/pymupdf/i.test(detail)) throw error;
@@ -127,7 +235,7 @@ async function extract(filePath) {
       ...options,
       env: pythonEnv(),
     });
-    return JSON.parse(stdout);
+    return processExtractorResult(JSON.parse(stdout));
   }
 }
 

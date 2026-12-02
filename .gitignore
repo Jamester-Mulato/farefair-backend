@@ -10,3 +10,6 @@ Thumbs.db
 .vscode/
 *.tmp
 docs/evidence/
+
+# Tesseract.js extracts its language data here at runtime.
+eng.traineddata
