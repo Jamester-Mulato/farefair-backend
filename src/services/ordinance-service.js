@@ -17,7 +17,7 @@ import { createWorker } from 'tesseract.js';
 import { ApiError } from '../lib/errors.js';
 import { recordAudit } from '../lib/auth.js';
 import { loadSeedContext, validateSeed } from './seed-service.js';
-import { completeJson, llmSettings } from './llm.js';
+import { completeJson, disabledReason, llmSettings } from './llm.js';
 
 const run = promisify(execFile);
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -230,7 +230,11 @@ async function extractRowsWithModel(parsed) {
   if (text.length < 40) return null;
 
   const settings = llmSettings();
-  if (!settings.enabled) return null;
+  if (!settings.enabled) {
+    throw new Error(
+      `model extraction is not configured: ${disabledReason(settings)}`,
+    );
+  }
 
   const system = [
     'You are a meticulous fare-table transcriber for Philippine city ordinances.',
@@ -328,8 +332,15 @@ async function processExtractorResult(parsed) {
     !Array.isArray(parsed.rows) ||
     parsed.rows.length === 0;
   if (needsModel) {
-    const modelResult = await extractRowsWithModel(parsed).catch(() => null);
+    let modelError = null;
+    const modelResult = await extractRowsWithModel(parsed).catch((error) => {
+      modelError = error;
+      return null;
+    });
     if (modelResult) return modelResult;
+    if (modelError) {
+      parsed.warning = `${parsed.warning ? `${parsed.warning} ` : ''}Model extraction failed: ${modelError.message}`;
+    }
   }
   return parsed;
 }
