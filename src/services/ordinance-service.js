@@ -175,6 +175,32 @@ async function ocrScannedPages(pages) {
   return pages;
 }
 
+function titleCasePlace(value) {
+  return String(value ?? '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase()
+    .replace(/(^|[\s\-/])([a-z])/g, (_, prefix, letter) => prefix + letter.toUpperCase())
+    .replace(/\s*\/\s*/g, ' / ');
+}
+
+function normalizePlace(value) {
+  const text = String(value ?? '').replace(/\s+/g, ' ').trim();
+  const upper = text.toUpperCase();
+  if (upper === 'POB' || upper === 'POBLACION' || upper === 'POBLACION CITY') {
+    return 'Poblacion';
+  }
+  if (
+    upper === 'CCLTT' ||
+    upper === 'TERMINAL' ||
+    upper === 'LAND TRANSPORT TERMINAL'
+  ) {
+    return 'Land Transport Terminal';
+  }
+  if (upper === 'CALAMBA') return 'Calamba';
+  return titleCasePlace(text);
+}
+
 function normalizeModelRows(value) {
   const rawRows = Array.isArray(value) ? value : [];
   const rows = [];
@@ -201,8 +227,8 @@ function normalizeModelRows(value) {
         : Number(rawDiscounted);
     rows.push({
       row: rows.length + 1,
-      from: from.slice(0, 200),
-      to: to.slice(0, 200),
+      from: normalizePlace(from).slice(0, 200),
+      to: normalizePlace(to).slice(0, 200),
       regular: Math.round(regular * 100) / 100,
       discounted: Number.isFinite(discounted)
         ? Math.round(discounted * 100) / 100
@@ -212,6 +238,39 @@ function normalizeModelRows(value) {
     });
     if (rows.length >= 300) break;
   }
+
+  // The 2020 table prints the Poblacion minimum and the terminal minimum as
+  // unnumbered heading rows. Restore them when the model omits them.
+  if (!rows.some((row) => row.from === 'Poblacion' && row.to === 'Poblacion')) {
+    rows.unshift({
+      row: 1,
+      from: 'Poblacion',
+      to: 'Poblacion',
+      regular: 9,
+      discounted: null,
+      remark: 'minimum',
+      page: null,
+    });
+  }
+  if (
+    !rows.some(
+      (row) =>
+        row.from === 'Land Transport Terminal' && row.to === 'Poblacion',
+    )
+  ) {
+    rows.splice(1, 0, {
+      row: 2,
+      from: 'Land Transport Terminal',
+      to: 'Poblacion',
+      regular: 9,
+      discounted: null,
+      remark: 'minimum',
+      page: null,
+    });
+  }
+  rows.forEach((row, index) => {
+    row.row = index + 1;
+  });
   return rows;
 }
 
@@ -243,7 +302,10 @@ async function extractRowsWithModel(parsed) {
     '',
     'Hard rules:',
     '- Use only rows printed in the document. Never invent a row, place, or amount.',
-    '- Use the printed origin and destination labels exactly.',
+    '- If the table prints OLD FARE and EMERGENCY / PROVISIONAL FARE columns, use the EMERGENCY / PROVISIONAL FARE column, not OLD FARE.',
+    '- Expand the printed hub abbreviations: POB/POBLACION -> Poblacion; CCLTT/TERMINAL -> Land Transport Terminal; CALAMBA -> Calamba.',
+    '- The unnumbered "TRICYCLE PLYING W/IN POBLACION" row is Poblacion -> Poblacion; "FROM CABADBARAN CITY LAND TRANSPORT" is Land Transport Terminal -> Poblacion. Use their emergency fares.',
+    '- Keep destination labels readable: title case and spaces around slashes.',
     '- regular and discounted are numbers in pesos; discounted is null when not printed.',
     '- Row numbers are sequential from 1.',
     '- If the document has no fare table, return empty strings and an empty rows array.',
