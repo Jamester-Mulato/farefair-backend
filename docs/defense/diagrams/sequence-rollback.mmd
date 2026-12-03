@@ -1,0 +1,25 @@
+sequenceDiagram
+    autonumber
+    actor Admin
+    participant UI as Admin console
+    participant API as Express API
+    participant DB as PostgreSQL
+    participant App as Flutter app
+
+    Admin->>UI: Choose a superseded seed and click Roll back
+    UI->>API: POST /v1/admin/seeds/:seedId/rollback
+    API->>DB: BEGIN
+    API->>DB: Read target payload + active matrix
+    API->>DB: Mark current published seed superseded
+    API->>DB: INSERT new artifact version = max + 1, status published
+    API->>DB: Restore fare_matrix_routes + ordinance metadata from payload
+    API->>DB: INSERT seed_event(rollback) + audit(seed.rollback)
+    API->>DB: COMMIT
+    API-->>UI: new version + rolledBackTo version
+    UI-->>Admin: "Rolled back to seed vX as live seed vY"
+    App->>API: GET /health?cityId=cabadbaran&vehicleId=tricycle
+    API-->>App: seedVersion = vY
+    App->>API: POST /v1/sync (seedVersion old)
+    API-->>App: payload of vY
+    App->>App: FareSeedStore.write + FareReferenceRepository.reload
+    App-->>App: LGU routes, Laws title, fare engine update

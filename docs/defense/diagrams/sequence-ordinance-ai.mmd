@@ -1,0 +1,38 @@
+sequenceDiagram
+    autonumber
+    actor Admin
+    participant UI as Admin console
+    participant API as Express API
+    participant DB as PostgreSQL
+    participant PY as PyMuPDF / OCR
+    participant AI as DeepSeek vision
+    participant App as Flutter app
+
+    Admin->>UI: Upload signed ordinance (PDF/DOCX)
+    UI->>API: POST /v1/admin/cities/:cityId/ordinances?async=1
+    API->>DB: INSERT ordinance_uploads (processing)
+    API-->>UI: 202 processing
+    par Background reader
+        API->>PY: Render pages / extract text
+        PY-->>API: page images + text
+        API->>AI: page images + classification prompt
+        AI-->>API: documentType, sourceType, rows
+        API->>DB: UPDATE upload (ocr/not_matrix, rows, diff)
+    end
+    loop Adaptive polling
+        UI->>API: GET /v1/admin/ordinance-uploads/:id
+        API-->>UI: status + progress warning
+    end
+    UI->>Admin: Show AI classification + editable rows
+    Admin->>UI: Confirm rows and apply
+    UI->>API: POST /ordinance-uploads/:id/apply
+    API->>DB: BEGIN, upsert rows, delete missing, update ordinance, audit, COMMIT
+    API-->>UI: validation checks
+    Admin->>UI: Compile + publish seed
+    UI->>API: POST /seeds/compile then POST /seeds/:id/publish
+    API->>DB: validate, INSERT seed_artifacts, mark old superseded
+    App->>API: GET /health?cityId=...&vehicleId=...
+    API-->>App: published seedVersion
+    App->>API: POST /v1/sync (seedVersion old)
+    API-->>App: new seed payload
+    App->>App: replace LGU routes + reload Laws card
