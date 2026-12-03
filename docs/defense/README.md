@@ -21,6 +21,7 @@ This folder is the presentation and defense evidence for **FareFair** across:
 | 9 | [DATA_DICTIONARY.md](DATA_DICTIONARY.md) | All 28 tables / 310 columns |
 | 10 | [SPRINT_BACKLOG.md](SPRINT_BACKLOG.md) | Methodology, iterations, user stories, acceptance criteria |
 | 11 | [CHEAT_SHEET.md](CHEAT_SHEET.md) | One-page numbers, sentences, commands, demo order, fallbacks |
+| 12 | [09_TEST_CASES.md](09_TEST_CASES.md) | Formal functional, API, integration, browser, acceptance and security test matrix |
 
 ## Diagrams
 
