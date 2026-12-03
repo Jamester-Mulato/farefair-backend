@@ -190,9 +190,22 @@ Production upload of `ml/data/fares/cabadbaran_sco2020-012.pdf`:
 
 ## 7. Git evidence
 
-Backend repository: `https://github.com/Jamester-Mulato/farefair-backend`
+Repositories:
 
-Recent commits:
+- App: `https://github.com/Jamester-Mulato/farefair-app`
+- Backend, database, admin console and defense pack: `https://github.com/Jamester-Mulato/farefair-backend`
+
+Merged pull requests (real review/merge records):
+
+| Repo | PR | Content |
+| --- | --- | --- |
+| backend | #1 | defense evidence pack, diagrams, SQL, deck |
+| backend | #2 | README links to defense pack/screens |
+| backend | #3 | one-page cheat sheet |
+| backend | #4 | refreshed printable pack PDF |
+| app | #1 | README links to API repo and defense pack |
+
+Recent backend commits:
 
 ```text
 c6f003d Tests: include the ordinance status migration in the expected history

@@ -137,10 +137,11 @@ backend/src/
 
 ### Current evidence
 
-- GitHub: `https://github.com/Jamester-Mulato/farefair-backend`
+- App repo: `https://github.com/Jamester-Mulato/farefair-app`
+- Backend/database/admin repo: `https://github.com/Jamester-Mulato/farefair-backend`
+- Merged PRs: backend #1 evidence pack, #2 README links, #3 cheat sheet, #4 pack refresh; app #1 README links.
 - Progressive commits: schema → security → trips → seed governance → AI reader → rollback → tests.
-- Root README with setup, features, screenshots, architecture, tests.
-- This defense pack and diagrams.
+- README with setup, features, screenshots, architecture, tests; this defense pack and diagrams.
 
 ### Fix before the defense (important)
 
