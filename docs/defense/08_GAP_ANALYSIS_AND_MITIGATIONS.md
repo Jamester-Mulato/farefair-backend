@@ -68,25 +68,25 @@ If the panel insists, the fastest add is a **receipt photo** attachment using `i
 
 ## 5. Feature branches / PRs / every member’s commits
 
-**Current state:** backend repo has `main` only; commits are mostly Jamester. The root Flutter project is not a Git repository.
+**Current state:** both repositories exist and have real merged PRs:
 
-**Risk:** IT120 criterion 5 and IT110 criterion 8 explicitly reward feature branches, PRs, and meaningful commits from every member.
+- App: `https://github.com/Jamester-Mulato/farefair-app` (PR #1)
+- Backend: `https://github.com/Jamester-Mulato/farefair-backend` (PRs #1–#4)
+
+The remaining gap is **individual member commits**: the history is still mostly Jamester. The rubric asks every member to contribute meaningfully.
 
 **Fix before the defense (real work, 30–60 minutes):**
 
-1. Initialize/attach the root project to GitHub if it is not already (or use the backend repo for the defense docs).
-2. Create one branch per member/module:
-   - `defense/it108-database-pack` (Jamester)
-   - `defense/it110-web-pack` (Aira)
-   - `defense/it120-presentation-pack` (Sam)
-   - `feature/offline-map` (Sam) — if the map code is not already committed
-3. Each branch adds that member’s real artifact (docs, tests, screenshots) and a meaningful commit.
-4. Open a PR, request a review from another member, merge.
-5. Add `.github/PULL_REQUEST_TEMPLATE.md` and `CONTRIBUTING.md`.
+1. Have Aira and Sam add their real section/screenshot/test to a branch and open a PR:
+   - Aira: LGU/ordinance/seed QA notes or the admin review test evidence.
+   - Sam: offline map verification or the Flutter UI/state notes.
+2. Each PR should add one artifact, not an empty commit.
+3. Another member reviews and merges.
+4. Keep the existing `.github/PULL_REQUEST_TEMPLATE.md` and `CONTRIBUTING.md`.
 
 **Do not fabricate commits or backdate them.** A small number of real PRs is better than a fake history.
 
-**If there is no time for PRs:** show the commit history, README, and this defense pack; say “the remaining evidence is being merged through the branch/PR workflow; the repository currently shows the backend integration history.” Do not claim branches that do not exist.
+**If there is no time for individual PRs:** show the two repos and five merged PRs; say “the repository shows the integration and defense evidence; the remaining member sections are the next PRs.” Do not claim commits that do not exist.
 
 ---
 
