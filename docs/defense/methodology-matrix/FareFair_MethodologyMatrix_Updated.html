@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>FareFair Methodology Matrix — IT 110</title>
+<style>
+  @page { size: A4; margin: 14mm 13mm 15mm 13mm; }
+  * { box-sizing: border-box; }
+  body { font-family: Arial, "Segoe UI", sans-serif; color: #1f2933; font-size: 9.4pt; line-height: 1.32; margin: 0; }
+  .header { width: 100%; margin-bottom: 8mm; }
+  .header img { width: 100%; display: block; }
+  h1 { text-align: center; font-size: 20pt; font-weight: 400; letter-spacing: 1px; margin: 5mm 0 1mm 0; color: #111827; }
+  .subtitle { text-align: center; font-style: italic; color: #4b5563; font-size: 11pt; margin-bottom: 7mm; }
+  h2 { color: #1f4e79; font-size: 12.2pt; margin: 6mm 0 2mm 0; font-weight: 700; }
+  h2 .note { color: #6b7280; font-weight: 400; font-size: 8.8pt; font-style: italic; }
+  h3 { color: #1f4e79; font-size: 10.5pt; margin: 4mm 0 1.5mm 0; }
+  p { margin: 0 0 2mm 0; text-align: justify; }
+  table { width: 100%; border-collapse: collapse; margin: 0 0 3mm 0; }
+  th, td { border: 0.7pt solid #9aa7b4; padding: 2.2mm 2.5mm; vertical-align: top; }
+  tr { page-break-inside: avoid; }
+  th { background: #eaf1f8; color: #1f2933; font-weight: 700; text-align: left; }
+  .info td { font-size: 9.2pt; }
+  .info .label { width: 21%; color: #374151; font-weight: 700; background: #f5f7fa; }
+  .info .value { width: 29%; }
+  .info .wide { width: 79%; }
+  .num { width: 6%; text-align: center; font-weight: 700; color: #1f4e79; }
+  .obj td { font-size: 9.2pt; }
+  .phase { width: 16%; font-weight: 700; color: #1f4e79; }
+  .remarks { width: 27%; }
+  .small { font-size: 8.5pt; color: #4b5563; }
+  ul { margin: 1mm 0 2mm 5mm; padding: 0; }
+  li { margin: 0 0 1mm 0; }
+  .callout { background: #eef6ee; border: 0.8pt solid #8fbf8f; padding: 2.5mm 3mm; margin: 2mm 0 3mm 0; font-size: 9.2pt; }
+  .keep { page-break-inside: avoid; }
+  .two-col { display: flex; gap: 4mm; }
+  .two-col > div { flex: 1; }
+</style>
+</head>
+<body>
+
+<img class="header" src="assets/image-1.png" alt="Caraga State University Cabadbaran Campus">
+
+<h1>METHODOLOGY MATRIX</h1>
+<div class="subtitle">IT 110 – Web Systems and Technologies</div>
+
+<table class="info">
+  <tr>
+    <td class="label">PROJECT TITLE:</td>
+    <td class="value wide" colspan="3"><strong>FareFair: An AI-Assisted Fare Transparency System for Commuter Awareness of Tricycle Overcharging</strong></td>
+  </tr>
+  <tr>
+    <td class="label">GROUP MEMBER NAME:</td>
+    <td class="value">
+      <strong>Jamester C. Mulato</strong><br>
+      <strong>Sam C. Yangao</strong><br>
+      <strong>Aira S. Sandigan</strong>
+    </td>
+    <td class="label">PROGRAM / SECTION:</td>
+    <td class="value"><strong>BSInfoTech / B1 - IFQE3</strong></td>
+  </tr>
+  <tr>
+    <td class="label">INSTRUCTOR / ADVISER:</td>
+    <td class="value"><strong>Jean Y. Villasin</strong></td>
+    <td class="label">DATE:</td>
+    <td class="value"><strong>December 3, 2026</strong></td>
+  </tr>
+</table>
+
+<h2>A. Objective <span class="note">(write the objective of your study in a SMART way)</span></h2>
+<table class="obj">
+  <tr><td class="num">1.</td><td>To collect, validate, and digitize the Cabadbaran City tricycle fare authority: <strong>City Ordinance No. 2009-01</strong> (66 unique routes), <strong>Special City Ordinance No. 2020-012</strong> (122 unique routes; the paper prints 124 rows including duplicate Bugho entries), and the <strong>CTFRB 24 September 2026 board matrix</strong> (68 routes), including regular and 20% discounted amounts.</td></tr>
+  <tr><td class="num">2.</td><td>To develop the <strong>FareFair Flutter app</strong> (commuter and LGU interfaces), a <strong>Node.js 22 / Express 5 REST API</strong>, a <strong>PostgreSQL 17</strong> database, and a responsive <strong>web admin console</strong>, with GPS trip recording, place resolution, fare-matrix and ordinance views, trip history, and an <strong>offline Mapbox map</strong> for Agusan del Norte.</td></tr>
+  <tr><td class="num">3.</td><td>To implement an <strong>AI-assisted ordinance ingestion engine</strong>: read typed PDF/DOCX and scanned PDF pages, classify the document as <em>fare_matrix</em>, <em>ordinance_text</em>, or <em>other</em> and as <em>typed</em> or <em>scanned</em>, transcribe the printed rows, require admin review, apply the reviewed table, and <strong>validate, compile, publish, and roll back a hashed fare seed</strong>.</td></tr>
+  <tr><td class="num">4.</td><td>To implement a <strong>deterministic fare assessment</strong> that rebuilds the expected fare from the published row, passenger count, and 20% statutory discount (RA 9442, 9994, 10754, 11314), and labels each reported payment as compliant, overcharged, undercharged, not covered, or contract; the AI explanation may describe but <strong>cannot change</strong> the computed verdict.</td></tr>
+  <tr><td class="num">5.</td><td>To evaluate the usability and understanding of the app with selected tricycle commuters and LGU personnel in Cabadbaran City using a task checklist and comprehension questions, and to measure the end-to-end seed publish/rollback, offline-map readiness, and admin review flow.</td></tr>
+</table>
+
+<h2>B. Research Design &amp; Data Ethics</h2>
+<table>
+  <tr>
+    <th style="width:50%">Overall research design</th>
+    <th style="width:50%">Development methodology</th>
+  </tr>
+  <tr>
+    <td><strong>Developmental research</strong> is used to design, develop, and evaluate FareFair. <strong>Descriptive evaluation</strong> is used to assess functionality, reliability, security, usability, and understanding. The evaluation combines automated tests (backend, Flutter, database, seed governance), a task-based usability checklist, and comprehension questions with commuters and LGU staff.</td>
+    <td><strong>Scrum</strong> is used: the work is divided into small increments (discovery and data; database and security; API and trip sync; Flutter fare reference; live trip and assessment; seed governance; AI document reader; offline map; defense evidence). Each sprint ends with a runnable path, tests, and a review. The current backlog, acceptance criteria, and iteration record are in <em>docs/defense/SPRINT_BACKLOG.md</em>.</td>
+  </tr>
+  <tr>
+    <th>Data privacy / permissions</th>
+    <th>Limitations / inclusion criteria</th>
+  </tr>
+  <tr>
+    <td>The fare documents are public LGU issuances; permission is requested from the appropriate city/transport offices before using internal records. Trip data contains GPS breadcrumbs and fare evidence but no passenger identity. Device IDs are pseudonymous; access is role-scoped and audited. Secrets (database URL, AI key, session tokens) are kept in environment variables, never in the repository. The AI provider receives document images/text for ordinance reading, not trip GPS.</td>
+    <td>The study covers <strong>Cabadbaran City tricycles only</strong>. Results depend on document quality, OCR/vision readability, and the completeness of the published table. The free Render instance has a 512 MB memory limit, so scanned pages are rendered at 150 dpi and processed in the background. The system is not a booking, dispatch, or payment app. No trained model decides a fare; the printed row and the SQL fare function remain the authority.</td>
+  </tr>
+</table>
+
+<div class="callout">
+<strong>Current purpose of the app:</strong> FareFair turns a signed ordinance into a versioned, searchable fare seed; lets an LGU publish or roll back that seed without an app release; lets a commuter search the printed fare, record a trip with GPS evidence, and understand an overcharge; and keeps the commuter interface on the bundled CTFRB matrix while the LGU interface follows the newest published ordinance.
+</div>
+
+
+
+<h2>C. System Development Methodology</h2>
+<table>
+  <tr>
+    <th class="phase">PHASE</th>
+    <th>METHOD / KEY ACTIVITIES</th>
+    <th class="remarks">REMARKS / OUTPUT</th>
+  </tr>
+  <tr>
+    <td class="phase">1. Planning</td>
+    <td>Define the problem: a commuter cannot easily match a route to the legal printed fare, and an LGU cannot replace a printed table quickly. Identify users (commuter, LGU personnel, administrator, LGU editor, analyst), scope (Cabadbaran tricycle), SMART objectives, success metrics, and the Scrum product backlog. Set up the app and backend repositories.</td>
+    <td>Problem statement, user roles, scope, backlog, repository plan, and defense timeline. Evidence: <em>README.md</em>, <em>docs/defense/SPRINT_BACKLOG.md</em>, <em>methodology-gantt.png</em>.</td>
+  </tr>
+  <tr>
+    <td class="phase">2. Requirements Gathering and Analysis</td>
+    <td>Collect the 2009 and 2020 ordinances, the CTFRB board matrix, and the statutory discount laws (RA 9442, 9994, 10754, 11314). Define functional requirements (matrix search, LGU Laws, GPS trip, assessment, history, sync, admin upload, seed publish/rollback, offline map) and non-functional requirements (security, auditability, offline, responsiveness, performance). Define acceptance criteria and validation rules.</td>
+    <td>Requirements and acceptance criteria, role matrix, API inputs, and validation rules. Evidence: <em>IT110 pack</em>, <em>02_IT108</em>, <em>01_RUBRIC_CROSSWALK</em>.</td>
+  </tr>
+  <tr>
+    <td class="phase">3. System &amp; Database Design</td>
+    <td>Design the architecture: Flutter app → Express 5 REST API → PostgreSQL 17; admin console and Swagger on the same service; OpenCode Go (DeepSeek V4.1 Flash) for document reading/explanation; Mapbox for the map and TileStore offline pack. Design the ERD, 28 tables, constraints, partial unique indexes, views, functions, triggers, seed artifacts, roles, and audit trail.</td>
+    <td>Architecture and ERD; 28 tables / 310 columns / 7 views / 6 functions; versioned policy/matrix; one published seed per city/vehicle; append-only audit. Evidence: <em>erd-core.png</em>, <em>erd-governance.png</em>, <em>001_schema.sql</em>, <em>DATA_DICTIONARY.md</em>.</td>
+  </tr>
+  <tr>
+    <td class="phase">4. Development &amp; API Integration</td>
+    <td>Build the Flutter app (commuter matrix, LGU mode, live trip, assessment, history, offline map) and the web admin (login, trips, fares, ordinance upload/AI review/apply, seed compile/publish/rollback, audit). Build the Express routes/services, PostgreSQL access, idempotent trip sync, seed health version, and instant reload. Integrate Mapbox, the AI provider, and the file/PDF/DOCX pipeline.</td>
+    <td>Working app, admin, API, database, and seed pipeline. Evidence: production URL, GitHub app/backend repos, 113 backend + 194 Flutter tests, seed v18, offline map badge.</td>
+  </tr>
+  <tr>
+    <td class="phase">5. ML / AI Development <span class="small">(if applicable)</span></td>
+    <td>No trained model decides overcharging. The verdict is rule-based and uses the printed row, passenger count, and statutory discount. AI has two bounded roles: (1) read/transcribe ordinance documents (vision for scans, text for typed files) and (2) write a plain-language explanation from an evidence packet. A validator rejects an explanation that introduces an amount or contradicts the computed verdict; a rule-based explanation is the fallback.</td>
+    <td>AI document classification and review; validated narrative; deterministic fare authority. Evidence: production 2020 scan (124 printed → 122 unique rows), AI tests, <em>ordinance-service.js</em>, <em>llm.js</em>.</td>
+  </tr>
+  <tr>
+    <td class="phase">6. Testing &amp; Evaluation</td>
+    <td>Run unit, integration, API, widget, security, performance, and acceptance tests. Test the 66/122/68 route sets, the 20% discount, 1–4 passengers, payment offsets, duplicate sync, seed compile/publish/rollback, AI valid/invalid rows, offline map, and 320 px admin/mobile layouts. Evaluate with commuters/LGU using a task checklist and comprehension questions; report percentages, mean, standard deviation, and agreement where applicable.</td>
+    <td>113 backend, 194 Flutter, 13 seed-governance tests, 10/10 database privilege checks, EXPLAIN plans, production scan/rollback evidence. Evidence: <em>07_TEST_EVIDENCE.md</em>, <em>09_TEST_CASES.md</em>, <em>EXPLAIN_PLANS.txt</em>.</td>
+  </tr>
+  <tr>
+    <td class="phase">7. Deployment / User Handover</td>
+    <td>Deploy the API, admin console, and Swagger to Render; use Neon PostgreSQL; run migrations at boot; expose <em>/health</em> and the seed version. Build and install the Android APK with the production API URL. Download the Agusan del Norte Mapbox offline pack. Hand over the README, ERD, data dictionary, SQL/backup scripts, demo script, Q&amp;A bank, slide deck, and printable defense pack.</td>
+    <td>Live system at <em>farefair-api.onrender.com</em>; APK; admin console; offline map; seed v18; 58-page defense pack and 14-slide deck. Evidence: GitHub repos and merged PRs.</td>
+  </tr>
+</table>
+
+<h2>D. Latest Source of Truth</h2>
+<table>
+  <tr><th style="width:24%">Component</th><th>Current implementation</th><th style="width:27%">Evidence</th></tr>
+  <tr><td><strong>Purpose</strong></td><td>Fare transparency, trip evidence, overcharge explanation, LGU ordinance publishing, and offline map for Cabadbaran tricycle commuters.</td><td>README, project title, defense pack</td></tr>
+  <tr><td><strong>Commuter source</strong></td><td>Bundled CTFRB 24 September 2026 board matrix, <strong>68 routes</strong>; commuter mode never inherits an LGU ordinance.</td><td><em>fare_reference_repository.dart</em>, regression test</td></tr>
+  <tr><td><strong>LGU source</strong></td><td>Newest published seed: 2009 ordinance <strong>66 unique routes</strong> or 2020 ordinance <strong>122 unique routes</strong>; Laws title/number from the seed.</td><td>production seed v18, <em>FareInstrumentCatalog</em></td></tr>
+  <tr><td><strong>Backend</strong></td><td>Node.js 22 / Express 5 REST API, OpenAPI 3.1, Zod validation, async handlers, service-layer transactions; admin console and Swagger on the same service.</td><td><em>/docs</em>, <em>openapi.json</em>, 113 tests</td></tr>
+  <tr><td><strong>Database</strong></td><td>PostgreSQL 17 (Neon production; PGlite tests): <strong>28 tables, 310 columns, 7 views, 6 functions</strong>; versioned policy/matrix, seed artifacts, audit trigger, partial unique indexes.</td><td><em>001_schema.sql</em>, ERD, data dictionary</td></tr>
+  <tr><td><strong>AI</strong></td><td>OpenCode Go / <strong>DeepSeek V4.1 Flash</strong>: vision for scanned pages, text for typed files, low reasoning for extraction; classifies <em>fare_matrix/ordinance_text/other</em> and <em>typed/scanned</em>; admin review before apply.</td><td>production scan, <em>llm.js</em>, <em>ordinance-service.js</em></td></tr>
+  <tr><td><strong>Map</strong></td><td>Mapbox 3.36 / Android SDK 11.36; Agusan del Norte TileStore pack (125.19–125.78 E, 8.68–9.48 N, z0–14), <em>READ_AND_UPDATE</em>; "offline map ready" badge.</td><td><em>offline_map_service.dart</em>, phone badge</td></tr>
+  <tr><td><strong>Security</strong></td><td>scrypt + per-account salt; opaque bearer tokens stored as SHA-256 digests; 5-failure/15-minute lockout; RBAC + city scope; parameterized SQL; append-only audit; security headers; no secrets in Git.</td><td><em>SECURITY.md</em>, 10/10 privilege checks</td></tr>
+  <tr><td><strong>Seed governance</strong></td><td>Validate → compile (canonical JSON + SHA-256 + version) → publish (one live seed) → rollback (older payload as a <strong>new</strong> version; matrix restored). App health-pings the version and reloads.</td><td><em>seed-service.js</em>, production v16→v18</td></tr>
+  <tr><td><strong>Deployment</strong></td><td>Render web service + Neon PostgreSQL; auto-deploy from GitHub <em>main</em>; <em>/health</em>, <em>/docs</em>, <em>/admin/</em>; Android APK with production API URL.</td><td><em>farefair-api.onrender.com</em>, repos</td></tr>
+  <tr><td><strong>Tests</strong></td><td><strong>113</strong> backend, <strong>194</strong> Flutter, <strong>13</strong> seed-governance, <strong>10/10</strong> DB privilege checks; EXPLAIN 0.686 ms / 0.208 ms.</td><td><em>07_TEST_EVIDENCE.md</em>, <em>09_TEST_CASES.md</em></td></tr>
+  <tr><td><strong>Repositories</strong></td><td>App: <em>github.com/Jamester-Mulato/farefair-app</em> · Backend/defense: <em>github.com/Jamester-Mulato/farefair-backend</em>; merged PRs for the evidence pack, README, cheat sheet, pack, test matrix.</td><td>GitHub PR history</td></tr>
+</table>
+
+<h2>E. Changes from the Previous Matrix</h2>
+<table>
+  <tr><th style="width:26%">Previous content</th><th>Updated content</th></tr>
+  <tr><td>"AI-assisted explanation (NVIDIA NIM)"</td><td><strong>OpenCode Go / DeepSeek V4.1 Flash</strong> for document reading and explanation; the deterministic verdict remains authoritative.</td></tr>
+  <tr><td>"Optional Node.js/Express backend"</td><td><strong>Production Express 5 + PostgreSQL 17</strong>; Render + Neon; OpenAPI 3.1; 113 backend tests.</td></tr>
+  <tr><td>"Special City Ordinance No. 2020-012" only</td><td><strong>2009 (66), 2020 (122 unique; 124 printed), and CTFRB 68</strong>; the LGU seed selects the newest published ordinance.</td></tr>
+  <tr><td>"FairFare web-based system"</td><td><strong>Flutter Android app + responsive web admin console + REST API</strong>; the web surface is the admin console.</td></tr>
+  <tr><td>No ordinance upload/AI reader</td><td>Added <strong>AI document reader</strong> (typed/scanned), admin review, apply, validate, compile, publish, rollback.</td></tr>
+  <tr><td>No offline map</td><td>Added <strong>Mapbox TileStore</strong> pack for Agusan del Norte and offline-first map rendering.</td></tr>
+  <tr><td>No seed/audit/security evidence</td><td>Added <strong>seed governance, append-only audit, scrypt/bearer/lockout/RBAC</strong>, 10/10 privilege checks, 13 seed tests.</td></tr>
+</table>
+
+
+
+<p class="small" style="margin-top:6mm;text-align:right">Methodology Matrix | IT 110 Web Systems and Technologies · FareFair · Updated December 3, 2026</p>
+</body>
+</html>
+
