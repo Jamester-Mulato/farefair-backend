@@ -1,0 +1,43 @@
+flowchart LR
+  subgraph CLIENTS["Client surfaces"]
+    M["Flutter mobile<br/>LGU + Commuter"]
+    W["Admin console<br/>HTML / CSS / JS"]
+    S["Swagger UI<br/>OpenAPI 3.1"]
+  end
+
+  subgraph API["Express 5 API on Render"]
+    AUTH["Auth + RBAC<br/>scrypt, sessions, lockout"]
+    CAT["Fare catalog<br/>cities, vehicles, ordinances"]
+    FARE["Fare engine<br/>published row + policy"]
+    SYNC["Trip sync<br/>idempotent clientTripId"]
+    SEED["Seed governance<br/>validate, compile, publish, rollback"]
+    AI["Ordinance ingestion<br/>AI reader + review"]
+    ANA["Analytics + audit<br/>append-only trail"]
+  end
+
+  subgraph DATA["PostgreSQL 17 / PGlite"]
+    PG[("farefair schema<br/>tables, constraints, views")]
+    FN["SQL functions<br/>fn_calculate_fare<br/>fn_predict_fare<br/>fn_lookup_fare_route"]
+    TRG["Triggers<br/>updated_at<br/>audit immutability"]
+  end
+
+  subgraph EXT["External services"]
+    LLM["OpenCode Go<br/>DeepSeek V4.1 Flash<br/>vision + text"]
+    MB["Mapbox<br/>style + vector tiles<br/>TileStore offline"]
+    DOC["PyMuPDF + Tesseract.js<br/>PDF / DOCX / OCR"]
+  end
+
+  M -->|HTTPS JSON| API
+  W -->|bearer token| API
+  S -->|OpenAPI| API
+  API --> PG
+  PG --> FN
+  PG --> TRG
+  AI --> DOC
+  AI --> LLM
+  SEED --> PG
+  FARE --> FN
+  SYNC --> PG
+  M -->|offline tiles| MB
+  M -->|health + sync| API
+  ANA --> PG

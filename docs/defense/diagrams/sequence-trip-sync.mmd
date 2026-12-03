@@ -1,0 +1,21 @@
+sequenceDiagram
+    autonumber
+    actor Rider
+    participant App as Flutter app
+    participant Store as Local store
+    participant API as Express API
+    participant DB as PostgreSQL
+
+    Rider->>App: Record live trip / enter fare
+    App->>App: Compute fare from printed rows + policy
+    App->>Store: Save trip + breadcrumbs
+    App->>API: POST /v1/sync (deviceId, clientTripId, seedVersion)
+    API->>DB: BEGIN
+    API->>DB: INSERT trip (unique client_trip_id)
+    API->>DB: INSERT trip_points
+    API->>DB: INSERT fare_quote + anomaly (if any)
+    API->>DB: COMMIT
+    API-->>App: accepted + acknowledged ids + newer seed (if any)
+    App->>Store: Remove only acknowledged trips
+    App->>App: Update sync state / history
+    Note over App,API: A retry is idempotent: duplicate clientTripId<br/>returns the same acknowledgement, no rewrite.

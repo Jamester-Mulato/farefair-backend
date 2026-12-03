@@ -1,0 +1,52 @@
+flowchart TB
+  subgraph FARE["Fare authority"]
+    CITIES["cities"]
+    ORDINANCES["ordinances"]
+    POLICY["fare_policy_versions"]
+    MATRIX["fare_matrix_versions"]
+    VEHICLES["vehicle_types"]
+    ENTRIES["fare_matrix_entries"]
+    ROUTES["fare_matrix_routes"]
+    CITIES --> ORDINANCES
+    ORDINANCES --> POLICY
+    ORDINANCES --> MATRIX
+    POLICY --> MATRIX
+    MATRIX --> ENTRIES
+    VEHICLES --> ENTRIES
+    MATRIX --> ROUTES
+    VEHICLES --> ROUTES
+  end
+
+  subgraph TRIP["Trip evidence"]
+    TRIPS["trips"]
+    POINTS["trip_points"]
+    QUOTES["fare_quotes"]
+    ANOMALIES["fare_anomalies"]
+    MODELS["ml_model_versions"]
+    PREDICTIONS["ml_predictions"]
+    MATRIX --> TRIPS
+    POLICY --> TRIPS
+    TRIPS --> POINTS
+    TRIPS --> QUOTES
+    TRIPS --> ANOMALIES
+    MODELS --> QUOTES
+    MODELS --> PREDICTIONS
+    TRIPS --> PREDICTIONS
+  end
+
+  subgraph GOV["Governance"]
+    ADMINS["admin_users"]
+    SESSIONS["admin_sessions"]
+    AUDIT["audit_events"]
+    SEEDS["seed_artifacts"]
+    EVENTS["seed_events"]
+    UPLOADS["ordinance_uploads"]
+    UPLOAD_ROWS["ordinance_rows"]
+    ADMINS --> SESSIONS
+    ADMINS --> AUDIT
+    ADMINS --> SEEDS
+    ADMINS --> UPLOADS
+    SEEDS --> EVENTS
+    UPLOADS --> UPLOAD_ROWS
+    ORDINANCES --> SEEDS
+  end

@@ -1,0 +1,54 @@
+flowchart TB
+  subgraph ENT["External entities"]
+    E1["Commuter"]
+    E2["LGU personnel / Admin"]
+    E3["AI provider"]
+    E4["Mapbox"]
+  end
+
+  subgraph PROC["Processes"]
+    P1["1. Authenticate + authorize"]
+    P2["2. Serve catalog / fare matrix"]
+    P3["3. Capture + sync trips"]
+    P4["4. Assess fare + anomaly"]
+    P5["5. Read ordinance document"]
+    P6["6. Validate / compile / publish seed"]
+    P7["7. Analytics + audit"]
+    P8["8. Open offline map pack"]
+  end
+
+  subgraph STORE["Data stores"]
+    D1[("D1 cities + ordinances")]
+    D2[("D2 fare policies + matrices + routes")]
+    D3[("D3 trips + points + quotes")]
+    D4[("D4 ML models + predictions + anomalies")]
+    D5[("D5 audit trail")]
+    D6[("D6 uploads + seed artifacts")]
+  end
+
+  E1 -->|fare request / trip| P2
+  E1 -->|trip breadcrumbs| P3
+  E2 -->|login / upload / publish| P1
+  E2 -->|ordinance file| P5
+  E2 -->|rollback / review| P6
+  P1 -->|session + role| E2
+  P2 -->|printed tariff| E1
+  P3 -->|validated trip| D3
+  P3 -->|new seed version| P6
+  P4 -->|verdict + explanation| E1
+  P4 -->|anomaly| D4
+  P5 -->|text/vision prompt| E3
+  E3 -->|classified rows| P5
+  P5 -->|candidate rows| D6
+  P6 -->|matrix / ordinance update| D2
+  P6 -->|published seed| D6
+  P6 -->|audit event| D5
+  P7 -->|reports| E2
+  P7 -->|read/write| D3
+  P7 -->|append| D5
+  E1 -->|map open| P8
+  P8 -->|style + tiles| E4
+  D2 --> P2
+  D3 --> P4
+  D4 --> P4
+  D6 --> P6

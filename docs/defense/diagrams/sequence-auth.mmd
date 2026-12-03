@@ -1,0 +1,24 @@
+sequenceDiagram
+    autonumber
+    actor Staff
+    participant UI as Admin console
+    participant API as Express API
+    participant DB as PostgreSQL
+
+    Staff->>UI: Enter email / password
+    UI->>API: POST /v1/auth/login
+    API->>DB: SELECT admin_users WHERE lower(email) = lower($1)
+    DB-->>API: role, scrypt hash, lockout columns
+    API->>API: scrypt verify + timingSafeEqual
+    alt invalid or locked
+        API->>DB: UPDATE failed_login_count / locked_until
+        API-->>UI: 401 / 423 with retry time
+    else valid
+        API->>API: create opaque token, hash with SHA-256
+        API->>DB: INSERT admin_sessions(token_hash, expires_at)
+        API->>DB: INSERT audit_events(sign-in)
+        API-->>UI: bearer token + role + city scope
+    end
+    UI->>API: Protected write with Authorization: Bearer
+    API->>DB: session lookup + requireRole + canEditFares
+    API-->>UI: 200 or 403
