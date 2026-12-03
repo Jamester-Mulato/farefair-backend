@@ -82,6 +82,7 @@ test('runMigrations adds columns missing from an existing database', async () =>
   assert.deepEqual(applied, [
     '001_client_trip_evidence.sql',
     '002_admin_login_lockout.sql',
+    '003_ordinance_status.sql',
   ]);
   assert.equal(await countEvidenceColumns(), evidenceColumns.length);
 
@@ -90,7 +91,11 @@ test('runMigrations adds columns missing from an existing database', async () =>
   );
   assert.deepEqual(
     recorded.rows.map((row) => row.filename),
-    ['001_client_trip_evidence.sql', '002_admin_login_lockout.sql'],
+    [
+      '001_client_trip_evidence.sql',
+      '002_admin_login_lockout.sql',
+      '003_ordinance_status.sql',
+    ],
   );
 });
 
