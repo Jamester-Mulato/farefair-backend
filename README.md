@@ -296,6 +296,28 @@ The free instance sleeps when idle. The app pings `/health` and reconciles trips
 
 ---
 
+## Defense evidence and screens
+
+The full rubric evidence is in [`docs/defense/`](docs/defense/README.md):
+
+- [Rubric crosswalk](docs/defense/01_RUBRIC_CROSSWALK.md) — IT 108 / IT 110 / IT 120
+- [IT 108 database pack](docs/defense/02_IT108_DATABASE_DEFENSE.md) — ERD, normalization, SQL, security, backup
+- [IT 110 web systems pack](docs/defense/03_IT110_WEB_SYSTEMS_DEFENSE.md)
+- [IT 120 presentation pack](docs/defense/04_IT120_PRESENTATION_DEFENSE.md)
+- [Demo script](docs/defense/05_DEMO_SCRIPT.md) · [Q&A bank](docs/defense/06_QA_BANK.md)
+- [Test evidence](docs/defense/07_TEST_EVIDENCE.md) · [Gap analysis](docs/defense/08_GAP_ANALYSIS_AND_MITIGATIONS.md)
+- [ERD](docs/defense/diagrams/erd-core.png) · [Architecture](docs/defense/diagrams/architecture.png) · [Slides](docs/defense/FareFair_Defense_Deck.pdf)
+
+| App map + offline pack | LGU ordinance |
+| --- | --- |
+| ![App map](docs/defense/assets/app-map-offline-ready.png) | ![LGU ordinance](docs/defense/assets/app-laws-2020.png) |
+
+| Admin fares | Admin audit |
+| --- | --- |
+| ![Admin fares](docs/defense/assets/admin-fares.png) | ![Admin audit](docs/defense/assets/admin-audit.png) |
+
+---
+
 ## Documentation
 
 | File | Content |
