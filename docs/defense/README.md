@@ -20,6 +20,7 @@ This folder is the presentation and defense evidence for **FareFair** across:
 | 8 | [08_GAP_ANALYSIS_AND_MITIGATIONS.md](08_GAP_ANALYSIS_AND_MITIGATIONS.md) | FastAPI/Flutter Web/Git/RLS/backup gaps and exact wording |
 | 9 | [DATA_DICTIONARY.md](DATA_DICTIONARY.md) | All 28 tables / 310 columns |
 | 10 | [SPRINT_BACKLOG.md](SPRINT_BACKLOG.md) | Methodology, iterations, user stories, acceptance criteria |
+| 11 | [CHEAT_SHEET.md](CHEAT_SHEET.md) | One-page numbers, sentences, commands, demo order, fallbacks |
 
 ## Diagrams
 
