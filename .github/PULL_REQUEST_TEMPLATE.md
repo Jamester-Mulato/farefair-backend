@@ -4,7 +4,7 @@
 
 ## Why
 
-<!-- The user problem or rubric criterion this addresses. -->
+<!-- The user problem or requirement this addresses. -->
 
 ## Verification
 
