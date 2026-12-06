@@ -4,7 +4,7 @@
 // The extraction is deliberately dumb and honest: DOCX tables are read exactly,
 // a scanned PDF is reported as a scan instead of guessed at, and nothing is
 // applied without an admin naming the action.
-import { execFile } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
@@ -36,7 +36,14 @@ function pythonBinary() {
   for (const candidate of candidates) {
     if (existsSync(candidate)) return candidate;
   }
-  return process.platform === 'win32' ? 'python' : 'python3';
+  if (process.platform === 'win32') {
+    for (const candidate of ['py', 'python']) {
+      const probe = spawnSync(candidate, ['--version'], { timeout: 5000 });
+      if (probe.status === 0) return candidate;
+    }
+    return 'py';
+  }
+  return 'python3';
 }
 
 let pythonVendor = '';
