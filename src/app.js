@@ -27,7 +27,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 // local repository layout.
 const adminDir = process.env.ADMIN_DIR
   ? path.resolve(process.env.ADMIN_DIR)
-  : path.resolve(here, '..', '..', 'web', 'admin');
+  : path.resolve(here, '..', 'web', 'admin');
 
 export async function createApp(db, { openapiPath } = {}) {
   const app = express();

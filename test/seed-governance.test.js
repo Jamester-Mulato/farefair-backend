@@ -1,5 +1,6 @@
 import test, { after, before } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -8,8 +9,33 @@ import { seed } from '../src/seed.js';
 import { createApp } from '../src/app.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const assetsDir = path.resolve(here, '..', '..', 'assets', 'data');
+const assetsDir = path.resolve(here, '..', 'assets', 'data');
 const openapiPath = path.resolve(here, '..', 'docs', 'openapi.json');
+
+/**
+ * Ordinance uploads run through tools/ordinance_extract.py. Skip those tests
+ * with a clear reason when no Python 3 interpreter is available, instead of
+ * reporting an extractor failure as a product regression.
+ */
+function pythonAvailable() {
+  const candidates = [
+    process.env.FAREFAIR_PYTHON,
+    'python3',
+    'python',
+    'py',
+  ].filter(Boolean);
+  return candidates.some((command) => {
+    const probe = spawnSync(command, ['--version'], {
+      encoding: 'utf8',
+      timeout: 5000,
+    });
+    return probe.status === 0;
+  });
+}
+
+const extractorSkip = pythonAvailable()
+  ? false
+  : 'Python 3 is not installed; set FAREFAIR_PYTHON to run ordinance-extraction tests';
 
 let db;
 let server;
@@ -289,10 +315,10 @@ test('the two-person rule blocks self-approval when enabled', async () => {
   }
 });
 
-test('an uploaded ordinance is parsed, diffed and applied in one action', async () => {
+test('an uploaded ordinance is parsed, diffed and applied in one action', { skip: extractorSkip }, async () => {
   const { readFile } = await import('node:fs/promises');
   const docx = await readFile(
-    path.resolve(here, '..', '..', 'ml', 'data', 'fares',
+    path.resolve(here, 'fixtures',
       'cabadbaran_city_tricycle_fare_matrix_2026-09-24.docx'),
   );
 
@@ -341,10 +367,10 @@ test('an uploaded ordinance is parsed, diffed and applied in one action', async 
   assert.match(audit.rows[0].reason, /uploaded ordinance/);
 });
 
-test('an upload can be queued for background AI reading', async () => {
+test('an upload can be queued for background AI reading', { skip: extractorSkip }, async () => {
   const { readFile } = await import('node:fs/promises');
   const docx = await readFile(
-    path.resolve(here, '..', '..', 'ml', 'data', 'fares',
+    path.resolve(here, 'fixtures',
       'cabadbaran_city_tricycle_fare_matrix_2026-09-24.docx'),
   );
 
@@ -373,10 +399,10 @@ test('an upload can be queued for background AI reading', async () => {
   assert.ok(detail.body.rows.length > 0, 'the background reader stored rows');
 });
 
-test('a scanned ordinance is reported as a scan, not guessed at', async () => {
+test('a scanned ordinance is reported as a scan, not guessed at', { skip: extractorSkip }, async () => {
   const { readFile } = await import('node:fs/promises');
   const pdf = await readFile(
-    path.resolve(here, '..', '..', 'ml', 'data', 'fares', 'cabadbaran_sco2020-012.pdf'),
+    path.resolve(here, 'fixtures', 'cabadbaran_sco2020-012.pdf'),
   );
   const response = await fetch(
     `${base}/v1/admin/cities/cabadbaran/ordinances?vehicleId=tricycle&filename=sco-2020-012.pdf`,
